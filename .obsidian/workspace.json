@@ -11,10 +11,14 @@
             "id": "a4151980f6bdf16d",
             "type": "leaf",
             "state": {
-              "type": "empty",
-              "state": {},
+              "type": "markdown",
+              "state": {
+                "file": "document/requirements/001-signature-dish/001-req-signature-dish.md",
+                "mode": "source",
+                "source": false
+              },
               "icon": "lucide-file",
-              "title": "新規タブ"
+              "title": "001-req-signature-dish"
             }
           }
         ]
@@ -184,11 +188,15 @@
       "bases:新規ベースを作成": false
     }
   },
-  "active": "e5a176be1a952925",
+  "active": "a4151980f6bdf16d",
   "lastOpenFiles": [
-    "無題のファイル.md",
-    "README.md",
     "document/requirements/001-signature-dish/items/FR-001-identify-restaurant.md",
-    "document/requirements/001-signature-dish/001-progress.base"
+    "document/requirements/001-signature-dish/items/FR-005-missing-information.md",
+    "document/requirements/001-signature-dish/items/FR-004-external-links.md",
+    "document/requirements/001-signature-dish/items/FR-003-dark-single-screen.md",
+    "document/requirements/001-signature-dish/items/FR-002-select-restaurant.md",
+    "document/requirements/001-signature-dish/001-progress.base",
+    "無題のファイル.md",
+    "README.md"
   ]
 }
