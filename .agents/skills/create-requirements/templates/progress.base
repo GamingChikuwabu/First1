@@ -1,0 +1,31 @@
+filters:
+  and:
+    - 'file.inFolder("document/requirements/{{NNN}}-{{NAME}}/items")'
+    - 'type == "req-item"'
+
+views:
+  - type: table
+    name: "全要件一覧"
+    order:
+      - id
+      - file.name
+      - category
+      - priority
+      - status
+      - design_doc
+      - updated
+    sort:
+      - property: id
+        direction: ASC
+
+  - type: table
+    name: "未完了のMust"
+    filters:
+      and:
+        - 'priority == "Must"'
+        - 'status != "done"'
+    order:
+      - id
+      - file.name
+      - status
+      - design_doc
