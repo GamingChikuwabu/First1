@@ -13,12 +13,15 @@
             "state": {
               "type": "markdown",
               "state": {
-                "file": "document/requirements/001-signature-dish/001-req-signature-dish.md",
+                "file": "document/requirements/001-signature-dish/items/NFR-003-lightweight-display.md",
                 "mode": "source",
-                "source": false
+                "source": false,
+                "backlinks": null,
+                "propertiesDisplay": null,
+                "inlineTitle": null
               },
               "icon": "lucide-file",
-              "title": "001-req-signature-dish"
+              "title": "NFR-003-lightweight-display"
             }
           }
         ]
@@ -99,7 +102,7 @@
             "state": {
               "type": "backlink",
               "state": {
-                "file": "README.md",
+                "file": "document/requirements/001-signature-dish/items/NFR-003-lightweight-display.md",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -174,8 +177,7 @@
       }
     ],
     "direction": "horizontal",
-    "width": 300,
-    "collapsed": true
+    "width": 375.5
   },
   "left-ribbon": {
     "hiddenItems": {
@@ -190,6 +192,8 @@
   },
   "active": "a4151980f6bdf16d",
   "lastOpenFiles": [
+    "document/requirements/001-signature-dish/items/NFR-001-display-time.md",
+    "document/requirements/001-signature-dish/001-req-signature-dish.md",
     "document/requirements/001-signature-dish/items/FR-001-identify-restaurant.md",
     "document/requirements/001-signature-dish/items/FR-005-missing-information.md",
     "document/requirements/001-signature-dish/items/FR-004-external-links.md",
