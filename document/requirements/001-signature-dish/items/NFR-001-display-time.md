@@ -5,8 +5,13 @@ type: req-item
 category: non-functional
 priority: Must
 status: todo
-design_doc: ""
-updated: 2026-12-27
+design_doc:
+  - "[[ADR-001-runtime]]"
+  - "[[DES-001-location]]"
+  - "[[DES-002-screen]]"
+  - "[[DES-003-catalog]]"
+  - "[[DES-005-acceptance]]"
+updated: 2026-12-28
 ---
 
 ## 内容

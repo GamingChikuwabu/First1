@@ -1,0 +1,27 @@
+filters:
+  and:
+    - file.inFolder("document/designs/001-signature-dish/items")
+    - type == "design-item"
+views:
+  - type: table
+    name: 設計一覧
+    order:
+      - id
+      - file.name
+      - category
+      - req_ids
+      - status
+      - updated
+    sort:
+      - property: id
+        direction: ASC
+  - type: table
+    name: 技術決定（ADR）
+    filters:
+      and:
+        - category == "ADR"
+    order:
+      - id
+      - file.name
+      - status
+      - updated
