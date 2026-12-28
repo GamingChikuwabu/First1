@@ -5,8 +5,10 @@ type: req-item
 category: functional
 priority: Must
 status: todo
-design_doc: ""
-updated: 2026-12-27
+design_doc:
+  - "[[DES-001-location]]"
+  - "[[DES-003-catalog]]"
+updated: 2026-12-28
 ---
 
 ## 内容
