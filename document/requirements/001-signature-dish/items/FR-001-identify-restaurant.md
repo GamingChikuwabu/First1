@@ -6,9 +6,11 @@ category: functional
 priority: Must
 status: todo
 design_doc:
+  - "[[API-001-device-channel]]"
+  - "[[DB-001-catalog-schema]]"
   - "[[DES-001-location]]"
   - "[[DES-003-catalog]]"
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 ## 内容

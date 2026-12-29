@@ -6,9 +6,10 @@ category: functional
 priority: Must
 status: todo
 design_doc:
+  - "[[DB-001-catalog-schema]]"
   - "[[DES-001-location]]"
   - "[[DES-002-screen]]"
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 ## 内容

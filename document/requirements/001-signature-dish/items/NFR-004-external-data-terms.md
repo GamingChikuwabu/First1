@@ -7,10 +7,11 @@ priority: Must
 status: todo
 design_doc:
   - "[[ADR-001-runtime]]"
+  - "[[DB-001-catalog-schema]]"
   - "[[DES-002-screen]]"
   - "[[DES-003-catalog]]"
   - "[[DES-004-links]]"
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 ## 内容
