@@ -11,10 +11,13 @@
             "id": "a4151980f6bdf16d",
             "type": "leaf",
             "state": {
-              "type": "graph",
-              "state": {},
-              "icon": "lucide-git-fork",
-              "title": "グラフビュー"
+              "type": "bases",
+              "state": {
+                "file": "requirements/001-signature-dish/001-progress.base",
+                "viewName": "全要件一覧"
+              },
+              "icon": "lucide-table",
+              "title": "001-progress"
             }
           }
         ]
@@ -95,6 +98,7 @@
             "state": {
               "type": "backlink",
               "state": {
+                "file": "requirements/001-signature-dish/001-progress.base",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -184,6 +188,9 @@
   },
   "active": "a4151980f6bdf16d",
   "lastOpenFiles": [
+    "requirements/001-signature-dish/001-req-signature-dish.md",
+    "designs/001-signature-dish/001-design-progress.base",
+    "requirements/001-signature-dish/001-progress.base",
     "designs/001-signature-dish/001-design-signature-dish.md",
     "requirements/001-signature-dish/items/NFR-001-display-time.md",
     "designs/001-signature-dish/items/DES-005-acceptance.md",
@@ -193,7 +200,6 @@
     "designs/001-signature-dish/items/DES-001-location.md",
     "designs/001-signature-dish/items/ADR-001-runtime.md",
     "designs/001-signature-dish/items",
-    "designs/001-signature-dish/001-design-progress.base",
     "designs/001-signature-dish",
     "document/designs",
     "requirements/001-signature-dish/items/FR-005-missing-information.md",
@@ -201,10 +207,8 @@
     "requirements/001-signature-dish/items/FR-003-dark-single-screen.md",
     "requirements/001-signature-dish/items/FR-002-select-restaurant.md",
     "requirements/001-signature-dish/items/FR-001-identify-restaurant.md",
-    "requirements/001-signature-dish/001-progress.base",
     "requirements/001-signature-dish/items/NFR-004-external-data-terms.md",
     "requirements/001-signature-dish/items/NFR-003-lightweight-display.md",
-    "requirements/001-signature-dish/001-req-signature-dish.md",
     "無題のファイル.md",
     "README.md"
   ]

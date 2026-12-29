@@ -14,7 +14,7 @@ views:
       - design_doc
       - updated
     sort:
-      - property: note.id
+      - property: id
         direction: ASC
     columnSize:
       note.category: 146
@@ -32,5 +32,5 @@ views:
       - status
       - design_doc
     sort:
-      - property: note.id
+      - property: id
         direction: ASC
