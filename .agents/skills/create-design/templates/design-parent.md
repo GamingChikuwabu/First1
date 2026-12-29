@@ -27,12 +27,18 @@ updated: {{DATE}}
 - **データ・キャッシュ:** {{DATA_STACK}}（根拠: {{DATA_REASON}}）
 - **外部連携:** {{EXTERNAL_APIS}}
 
-## 3. ディレクトリ・契約方針
+## 3. API・インターフェース共通方針
+{{API_COMMON_POLICY}}
+
+## 4. データモデル・DB全体方針
+{{DATA_MODEL_POLICY}}
+
+## 5. ディレクトリ・契約方針
 {{REPO_AND_CONTRACT_POLICY}}
 
-## 4. 設計リスク・未解決事項
+## 6. 設計リスク・未解決事項
 > [!warning] リスク・要確認事項
 > - {{RISKS_AND_OPEN_POINTS}}
 
-## 5. 設計・ADR一覧
+## 7. 設計・ADR一覧
 ![[{{NNN}}-design-progress.base]]
