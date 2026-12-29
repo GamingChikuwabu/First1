@@ -1,0 +1,5 @@
+# すべてのテキストファイルを LF に正規化
+* text=auto eol=lf
+
+# Markdownファイルは明示的に LF
+*.md text eol=lf
