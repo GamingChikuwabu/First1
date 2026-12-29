@@ -1,6 +1,6 @@
 filters:
   and:
-    - 'file.inFolder("document/designs/{{NNN}}-{{NAME}}/items")'
+    - 'file.inFolder(this.file.folder + "/items")'
     - 'type == "design-item"'
 
 views:
@@ -14,7 +14,7 @@ views:
       - status
       - updated
     sort:
-      - property: id
+      - property: note.id
         direction: ASC
 
   - type: table
@@ -27,3 +27,6 @@ views:
       - file.name
       - status
       - updated
+    sort:
+      - property: note.id
+        direction: ASC

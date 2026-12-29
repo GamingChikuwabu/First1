@@ -1,6 +1,6 @@
 filters:
   and:
-    - file.inFolder("document/designs/001-signature-dish/items")
+    - file.inFolder(this.file.folder + "/items")
     - type == "design-item"
 views:
   - type: table
@@ -13,7 +13,7 @@ views:
       - status
       - updated
     sort:
-      - property: id
+      - property: note.id
         direction: ASC
   - type: table
     name: 技術決定（ADR）
@@ -25,3 +25,6 @@ views:
       - file.name
       - status
       - updated
+    sort:
+      - property: note.id
+        direction: ASC
