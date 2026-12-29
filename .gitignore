@@ -49,3 +49,10 @@ app.*.map.json
 
 # Syncthing related
 .stfolder/
+
+.obsidian/workspace.json
+.obsidian/workspace-mobile.json
+.obsidian/cache
+.obsidian/graph.json
+.obsidian/plugins/*/data.json
+.trash/
