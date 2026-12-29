@@ -11,17 +11,10 @@
             "id": "a4151980f6bdf16d",
             "type": "leaf",
             "state": {
-              "type": "markdown",
-              "state": {
-                "file": "document/requirements/001-signature-dish/items/NFR-003-lightweight-display.md",
-                "mode": "source",
-                "source": false,
-                "backlinks": null,
-                "propertiesDisplay": null,
-                "inlineTitle": null
-              },
-              "icon": "lucide-file",
-              "title": "NFR-003-lightweight-display"
+              "type": "graph",
+              "state": {},
+              "icon": "lucide-git-fork",
+              "title": "グラフビュー"
             }
           }
         ]
@@ -102,7 +95,6 @@
             "state": {
               "type": "backlink",
               "state": {
-                "file": "document/requirements/001-signature-dish/items/NFR-003-lightweight-display.md",
                 "collapseAll": false,
                 "extraContext": false,
                 "sortOrder": "alphabetical",
@@ -192,14 +184,27 @@
   },
   "active": "a4151980f6bdf16d",
   "lastOpenFiles": [
-    "document/requirements/001-signature-dish/items/NFR-001-display-time.md",
-    "document/requirements/001-signature-dish/001-req-signature-dish.md",
-    "document/requirements/001-signature-dish/items/FR-001-identify-restaurant.md",
-    "document/requirements/001-signature-dish/items/FR-005-missing-information.md",
-    "document/requirements/001-signature-dish/items/FR-004-external-links.md",
-    "document/requirements/001-signature-dish/items/FR-003-dark-single-screen.md",
-    "document/requirements/001-signature-dish/items/FR-002-select-restaurant.md",
-    "document/requirements/001-signature-dish/001-progress.base",
+    "designs/001-signature-dish/001-design-signature-dish.md",
+    "requirements/001-signature-dish/items/NFR-001-display-time.md",
+    "designs/001-signature-dish/items/DES-005-acceptance.md",
+    "designs/001-signature-dish/items/DES-004-links.md",
+    "designs/001-signature-dish/items/DES-003-catalog.md",
+    "designs/001-signature-dish/items/DES-002-screen.md",
+    "designs/001-signature-dish/items/DES-001-location.md",
+    "designs/001-signature-dish/items/ADR-001-runtime.md",
+    "designs/001-signature-dish/items",
+    "designs/001-signature-dish/001-design-progress.base",
+    "designs/001-signature-dish",
+    "document/designs",
+    "requirements/001-signature-dish/items/FR-005-missing-information.md",
+    "requirements/001-signature-dish/items/FR-004-external-links.md",
+    "requirements/001-signature-dish/items/FR-003-dark-single-screen.md",
+    "requirements/001-signature-dish/items/FR-002-select-restaurant.md",
+    "requirements/001-signature-dish/items/FR-001-identify-restaurant.md",
+    "requirements/001-signature-dish/001-progress.base",
+    "requirements/001-signature-dish/items/NFR-004-external-data-terms.md",
+    "requirements/001-signature-dish/items/NFR-003-lightweight-display.md",
+    "requirements/001-signature-dish/001-req-signature-dish.md",
     "無題のファイル.md",
     "README.md"
   ]
