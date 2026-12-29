@@ -8,7 +8,7 @@ tags:
   - design
 related: []
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # 着席した店舗の看板メニュー 設計書
@@ -19,28 +19,55 @@ updated: 2026-12-28
 
 ```mermaid
 flowchart LR
-  A[店舗確認・承認] --> B[同梱台帳]
-  B --> D[端末内照合]
-  C[許可済み前景測位] --> D
-  D --> E[単一画面]
-  E -->|タップ| F[投稿・地図]
+  A["店舗確認・承認 (private/catalog)"] -->|検証・生成| B["同梱台帳 (assets/catalog.json)"]
+  B --> D["端末内照合 (Flutter/Riverpod)"]
+  C["許可済み前景測位 (first1/device)"] --> D
+  D --> E["単一ダーク画面"]
+  E -->|タップ / ACTION_VIEW| F["Instagram投稿・Google地図"]
 ```
 
 ## 2. 採用技術スタックと根拠
-- **フロントエンド:** Flutter・Riverpod・material_ui（根拠: 既存Androidアプリで画面と状態を一元管理）
-- **バックエンド:** 編集時検証とリリース配布（根拠: 起動時の通信待ちを排除）
-- **データ・キャッシュ:** 版管理した同梱JSON（根拠: 初訪問・圏外でも台帳を参照可能）
-- **外部連携:** Android前景測位、Instagram個別投稿と地図の外部URL
+- **フロントエンド:** Flutter・Riverpod・material_ui（根拠: 既存Androidアプリで単一ダーク画面と状態を一元管理）
+- **バックエンド:** バックエンドなし（完全クライアント完結）／編集時検証とストア経由のリリース配布（根拠: 起動時の通信待ちを排除し、初訪問・圏外でも 500ms 以内表示を狙う）
+- **データ・キャッシュ:** 版管理した同梱JSON `assets/catalog.json`（根拠: 初訪問・圏外でも台帳を参照可能、利用者データ・履歴は永続保存しない）
+- **外部連携:** Android 標準 `LocationManager` による前景測位（`MethodChannel "first1/device"`）、Instagram 個別投稿と Google Maps の外部 URL 起動（`ACTION_VIEW`）
 
-## 3. ディレクトリ・契約方針
-実装時は lib/ に画面・測位・台帳読込を分け、assets/catalog.json を公開用台帳とする。編集用正解表と確認証跡は配布物から除外する。台帳契約は [[DES-003-catalog]]、実行環境の選定理由は [[ADR-001-runtime]] に記載。
+## 3. API・インターフェース共通方針
+- **バックエンド HTTP API・外部サービス API 連携:** 該当なし（理由: 起動時の通信待ちを排除し圏外動作と 500ms 以内表示を両立するため、完全クライアント完結・同梱台帳照合を採用する。Instagram 個別投稿および Google Maps は `ACTION_VIEW` による外部 URL 起動のみで API 通信を行わない）。
+- **クライアント⇔ネイティブ境界インターフェース:** あり。Flutter（Dart）と Android ネイティブ（Kotlin）間の境界契約として単一の `MethodChannel("first1/device")` を設け、権限確認・権限要求・位置サービス確認・設定画面起動・世代管理付き前景測位・測位取消・外部 URL 起動の 7 メソッドを定義する。詳細仕様は [[API-001-device-channel]] を参照。
+- **共通方針:**
+  - **権限・プライバシー前提:** Manifest に `ACCESS_COARSE_LOCATION` と `ACCESS_FINE_LOCATION` のみを宣言し、背景位置権限・外部位置 SDK は導入しない。精確な位置権限（`fine`）が確認できるまで測位 API を呼ばず、座標・店舗 ID・選択値・URL は例外文を含めログや永続領域へ出力しない。
+  - **エラー・ステータス契約:** 失敗時は明示的なステータスコード（測位系 `denied` / `coarse` / `off` / `timeout` / `cancelled` / `unavailable`、URL 起動系 `noHandler` / `blocked` / `invalid`）を返し、画面側の回復導線へ 1 対 1 で対応づける。
+  - **タイムアウト・冪等性・取消:** 測位は単調時計 3 秒タイムアウト。単調増加の `generation` 番号で新規呼出前に旧世代を冪等 `cancel` し、全終了経路で `removeUpdates` を実行、Dart 側も旧世代応答を無視する。
+  - **`contracts/` 連携方針:** 外部 HTTP API を持たないため `contracts/openapi.yaml` は作成しない（`contract_ref: ""`）。設計フェーズでは [[API-001-device-channel]] を境界契約の正本（SSOT）とし、実装フェーズで Dart / Kotlin 双方のチャネル実装へ直接転記する。
 
-- AndroidはminSdk 26、標準LocationManagerとKotlin MethodChannel first1/deviceを採用する。ManifestにACCESS_COARSE_LOCATIONとACCESS_FINE_LOCATIONを宣言。URL起動はACTION_VIEWで直接行う。外部SDK追加・背景権限は不要。契約は [[DES-001-location]] と [[DES-004-links]]。
-- lib/location、lib/catalog、lib/screen、lib/linksに責務を分け、pubspec.yamlのflutter.assetsにassets/catalog.jsonだけを登録する。生成・検証元は [[DES-003-catalog]] に従う。
+## 4. データモデル・DB全体方針
+- **サーバー DB・端末ローカル永続 RDB/KVS:** 該当なし（理由: ユーザー情報・移動履歴・店舗キャッシュ・利用時刻・`maxSeenUtc` を端末永続領域に保存しないステートレス照合方針とし、[[NFR-005-location-privacy]] と [[NFR-002-offline-recovery]] を満たすため）。
+- **構造化データストア（同梱台帳・編集元データ）:** あり。厳格なスキーマ・版管理・クロス行整合制約・有効期限管理を持つ公開用同梱 JSON 台帳（`assets/catalog.json`）を採用し、配布除外の編集用正解表・利用条件台帳（`private/catalog/stores.json` / `private/catalog/terms.json`）からビルド時検証を経て生成する。詳細定義は [[DB-001-catalog-schema]]、CI 検証・現地調査・UTC 評価運用は [[DES-003-catalog]] を参照。
+- **全体 ER 図:**
 
-## 4. 設計リスク・未解決事項
+```mermaid
+erDiagram
+  EDITORIAL_STORE }o--o{ TERMS_RECORD : "verifies_terms"
+  EDITORIAL_STORE ||--o| STORE : "generates"
+  CATALOG ||--|{ STORE : "contains"
+```
+
+- **命名規約・整合性:** JSON フィールドは `lowerCamelCase`、日時は実在する UTC 秒精度 `YYYY-MM-DDThh:mm:ssZ`。`schemaVersion`（`1` 固定）・単調増加の `revision`・CI 採番の `builtAt` で版管理し、未知キー・重複キー・型違反・1 行破損は台帳全体を無効化する一方、正常行の自然失効（`now >= validUntil`）は行単位で除外する。
+- **マイグレーション・シード・将来拡張:** 台帳更新はストア経由のアプリ更新で全体差し替えとする。仮地域「青葉街区」の仮データは `test/fixtures/` 専用に隔離し、本番生成時に `tool/validate_catalog.dart` で混入を遮断する。実機計測で台帳読込 40ms 超が 10 回中 2 回以上となった場合は [[ADR-001-runtime]] に従い索引付き SQLite を比較評価する。
+- **保持期限・PII 保護方針:** 各店舗行の有効期限（`validUntil`）は最終確認＋30 日・提供終了・表示許諾期限の最短値とし、21 日以内に再承認する。利用者の位置・店舗 ID・選択履歴・利用時刻は永続保存せず、既存の `maxSeenUtc` キーも初回読込前に破棄する。
+
+## 5. ディレクトリ・契約方針
+実装時は `lib/` に画面・測位・台帳読込・外部リンクを分け、`assets/catalog.json` を公開用台帳とする。編集用正解表と確認証跡（`private/catalog/`）および仮データ（`test/fixtures/`）は配布物から除外する。台帳データモデルは [[DB-001-catalog-schema]]、生成・検証・運用契約は [[DES-003-catalog]]、実行環境の選定理由は [[ADR-001-runtime]] に記載する。
+
+- Android は `minSdk 26`、標準 `LocationManager` と Kotlin `MethodChannel("first1/device")` を採用する。Manifest に `ACCESS_COARSE_LOCATION` と `ACCESS_FINE_LOCATION` を宣言。URL 起動は `ACTION_VIEW` で直接行う。外部 SDK 追加・背景権限は不要。境界契約は [[API-001-device-channel]]、測位・照合・外部リンク設計は [[DES-001-location]] と [[DES-004-links]] を参照。
+- `lib/location`、`lib/catalog`、`lib/screen`、`lib/links` に責務を分け、`pubspec.yaml` の `flutter.assets` に `assets/catalog.json` だけを登録する。生成・検証元は [[DB-001-catalog-schema]] と [[DES-003-catalog]] に従う。
+
+## 6. 設計リスク・未解決事項
 > [!warning] リスク・要確認事項
-> - 地域・店舗・料理は仮データ。公開前に現地承認が必要。初訪問の冷起動と測位を含む500ms達成は未実測。合否は [[DES-005-acceptance]] の実機試験で判定する。
+> - 地域・店舗・料理は仮データ（青葉街区）であり、公開前に実店舗での現地確認・承認および正解表の確定が必要。
+> - 初訪問の冷起動と新規測位を含む 500ms 達成は未実測。合否および既知位置なし条件での再検討要否は [[DES-005-acceptance]] の実機試験で判定する（要件改定の明示承認なしに対象除外・出荷合格とはしない）。
+> - 同梱方式では未更新端末が古い情報を保持し得るため、提出〜公開期間や緊急訂正頻度に応じて [[ADR-001-runtime]] の基準で静的差分配信を再評価する。
 
-## 5. 設計・ADR一覧
+## 7. 設計・ADR一覧
 ![[001-design-progress.base]]

@@ -1,10 +1,11 @@
 filters:
   and:
-    - file.inFolder(this.file.folder + "/items")
-    - type == "design-item"
+    - 'file.inFolder(this.file.folder + "/items")'
+    - 'type == "design-item"'
+
 views:
   - type: table
-    name: 設計一覧
+    name: "設計一覧"
     order:
       - id
       - file.name
@@ -15,14 +16,46 @@ views:
     sort:
       - property: note.id
         direction: ASC
+
   - type: table
-    name: 技術決定（ADR）
+    name: "技術決定（ADR）"
     filters:
       and:
-        - category == "ADR"
+        - 'category == "ADR"'
     order:
       - id
       - file.name
+      - status
+      - updated
+    sort:
+      - property: note.id
+        direction: ASC
+
+  - type: table
+    name: "API定義"
+    filters:
+      and:
+        - 'category == "API"'
+    order:
+      - id
+      - file.name
+      - req_ids
+      - contract_ref
+      - status
+      - updated
+    sort:
+      - property: note.id
+        direction: ASC
+
+  - type: table
+    name: "DB設計"
+    filters:
+      and:
+        - 'category == "DB"'
+    order:
+      - id
+      - file.name
+      - req_ids
       - status
       - updated
     sort:
