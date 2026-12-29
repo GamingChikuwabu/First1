@@ -1,6 +1,6 @@
 filters:
   and:
-    - file.inFolder("document/requirements/001-signature-dish/items")
+    - file.inFolder(this.file.folder + "/items")
     - type == "req-item"
 views:
   - type: table
@@ -14,7 +14,7 @@ views:
       - design_doc
       - updated
     sort:
-      - property: id
+      - property: note.id
         direction: ASC
     columnSize:
       note.category: 146
@@ -31,3 +31,6 @@ views:
       - file.name
       - status
       - design_doc
+    sort:
+      - property: note.id
+        direction: ASC
