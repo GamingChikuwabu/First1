@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "builtAt": "2026-12-30T00:00:00Z",
+  "stores": [
+    {
+      "id": "dev-solo-1",
+      "name": "開発用ダミー・一番食堂",
+      "buildingId": "dev-building-solo-1",
+      "floor": "1階",
+      "lat": 35.0,
+      "lon": 139.0,
+      "radiusM": 30,
+      "exclusive": true,
+      "dish": "開発用ダミー・看板定食",
+      "postUrl": "https://www.instagram.com/p/dev_solo_1/",
+      "mapUrl": "https://www.google.com/maps/search/?api=1&query=Dev%20Solo%20Shokudo&query_place_id=ChIJDevSoloDummy001",
+      "validUntil": "2027-12-30T00:00:00Z",
+      "attribution": [
+        "開発用ダミーデータ"
+      ]
+    }
+  ]
+}

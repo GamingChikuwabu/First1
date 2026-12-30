@@ -20,5 +20,8 @@ dev_dependencies:
 flutter:
   default-flavor: production
   assets:
-    - assets/catalog.json
+    - path: assets/catalog.json
+      flavors: [production, acceptance]
+    - path: assets/development/catalog.json
+      flavors: [development]
   uses-material-design: true
