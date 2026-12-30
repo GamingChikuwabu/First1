@@ -4,11 +4,31 @@ import 'dart:io';
 import 'package:first1/features/store/domain/catalog.dart';
 import 'package:first1/features/store/domain/store_link.dart';
 
-/// リポジトリ直下で [args] に従って配布用台帳を生成または検証する。
+/// リポジトリ直下で [args] に従って配布用または開発用台帳を生成・検証する。
 ///
 /// `generate PREVIOUS_REVISION NEW_REVISION` は生成時刻を一度だけ取得する。
 /// `verify PREVIOUS_REVISION` は生成記録と最新の承認内容を配布物と照合する。
 void main(List<String> args) {
+  if (args.length == 1 &&
+      const {'verify-dev', 'refresh-dev'}.contains(args.first)) {
+    try {
+      final asset = File('assets/development/catalog.json');
+      final now = DateTime.now().toUtc();
+      if (args.first == 'refresh-dev') {
+        asset.writeAsStringSync(
+          refreshDevelopment(asset.readAsStringSync(), now),
+          flush: true,
+        );
+      }
+      verifyDevelopment(asset.readAsStringSync(), now, stderr.writeln);
+    } catch (_) {
+      stderr.writeln(
+        'Invalid development catalog. Check schema, IDs and validity. Run refresh-dev for expiry.',
+      );
+      exitCode = 1;
+    }
+    return;
+  }
   try {
     if (args.length < 2) invalid();
     final previous = int.parse(args[1]);
@@ -71,6 +91,58 @@ void main(List<String> args) {
   }
 }
 
+const _lifetime = Duration(days: 365);
+
+Catalog _developmentCatalog(String source) {
+  final catalog = Catalog.parse(source);
+  if (catalog.byId.length != 1) invalid();
+  final store = catalog.byId.values.single;
+  if (!store.exclusive ||
+      !store.id.startsWith('dev-') ||
+      !store.buildingId.startsWith('dev-')) {
+    invalid();
+  }
+  return catalog;
+}
+
+/// [nowUtc] 時点で開発台帳を検証し、残り 30 日未満なら [warn] に通知する。
+void verifyDevelopment(
+  String source,
+  DateTime nowUtc,
+  void Function(String) warn,
+) {
+  final catalog = _developmentCatalog(source);
+  final end = catalog.byId.values.single.validUntil;
+  if (nowUtc.isBefore(catalog.builtAt) ||
+      !nowUtc.isBefore(end) ||
+      end.difference(catalog.builtAt) > _lifetime) {
+    invalid();
+  }
+  if (end.difference(nowUtc) < const Duration(days: 30)) {
+    warn('Development catalog expires in less than 30 days. Run refresh-dev.');
+  }
+}
+
+/// 失効済みの台帳も更新できるよう、[nowUtc] の日付から新しい有効期間を設定する。
+String refreshDevelopment(String source, DateTime nowUtc) {
+  final catalog = _developmentCatalog(source);
+  final built = DateTime.utc(nowUtc.year, nowUtc.month, nowUtc.day);
+  final data = jsonDecode(source) as Map<String, dynamic>;
+  data['revision'] = catalog.revision + 1;
+  data['builtAt'] = built.toIso8601String().replaceFirst('.000Z', 'Z');
+  (data['stores'] as List).single['validUntil'] = built
+      .add(_lifetime)
+      .toIso8601String()
+      .replaceFirst('.000Z', 'Z');
+  return '${const JsonEncoder.withIndent('  ').convert(data)}\n';
+}
+
+final _placeholderId = RegExp(
+  r'^(dev|demo|fixture|test|mock)([-_]|$)',
+  caseSensitive: false,
+);
+final _placeholderText = RegExp('仮店舗|仮料理|青葉街区|開発用ダミー');
+
 /// [stores] と承認記録 [terms] を照合し、[built] 時点で配布できる行を作る。
 List<Map<String, dynamic>> buildRows(
   List<dynamic> stores,
@@ -101,11 +173,9 @@ List<Map<String, dynamic>> buildRows(
     if (s['origin'] != 'fieldVerified' ||
         values['id'] != id ||
         clean(s['editor']) == clean(s['approver']) ||
-        RegExp(
-          r'^(demo|fixture|test|mock)([-_]|$)',
-          caseSensitive: false,
-        ).hasMatch(id) ||
-        RegExp('仮店舗|仮料理|青葉街区').hasMatch(jsonEncode(values))) {
+        _placeholderId.hasMatch(id) ||
+        _placeholderId.hasMatch(clean(values['buildingId'])) ||
+        _placeholderText.hasMatch(jsonEncode(values))) {
       invalid();
     }
     final confirmed = utcSecond(s['confirmedAt']);
