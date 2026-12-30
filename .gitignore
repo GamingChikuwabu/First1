@@ -56,3 +56,5 @@ document/.obsidian/cache
 document/.obsidian/graph.json
 document/.obsidian/plugins/*/data.json
 .trash/
+# Store confirmations, licensing evidence and release build records.
+/private/catalog/

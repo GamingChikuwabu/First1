@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "builtAt": "2026-12-28T00:00:00Z",
+  "stores": [
+    {
+      "id": "demo-a",
+      "name": "仮店舗・青葉食堂",
+      "buildingId": "demo-building-a",
+      "floor": "1階",
+      "lat": 35,
+      "lon": 139,
+      "radiusM": 18,
+      "exclusive": true,
+      "dish": "仮料理・焼き野菜定食",
+      "postUrl": "https://www.instagram.com/p/demo_a/",
+      "mapUrl": "https://www.google.com/maps/search/?api=1&query=demo%20address&query_place_id=demo",
+      "validUntil": "2027-01-01T00:00:00Z",
+      "attribution": [
+        "店舗提供"
+      ]
+    }
+  ]
+}

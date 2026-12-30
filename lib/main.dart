@@ -1,22 +1,22 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-void main() {
-  runApp(const ProviderScope(child: MainApp()));
-}
+import 'core/theme/app_theme.dart';
+import 'features/store/presentation/store_screen.dart';
 
+/// 店舗検索に必要な Provider のスコープを作成して起動する。
+void main() => runApp(const ProviderScope(child: MainApp()));
+
+/// アプリのテーマと初期画面を設定する。
 class MainApp extends StatelessWidget {
+  /// ルート Widget を作成する。
   const MainApp({super.key});
 
+  /// [StoreScreen] をホームに設定する。
   @override
-  Widget build(BuildContext context) {
-    return const MaterialApp(
-      debugShowCheckedModeBanner: false,
-      home: Scaffold(
-        body: Center(
-          child: Text('First1', style: TextStyle(fontSize: 32)),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: appTheme,
+    home: const StoreScreen(),
+  );
 }
