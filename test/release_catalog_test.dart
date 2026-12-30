@@ -50,6 +50,34 @@ void main() {
       expect(row.containsKey('approvalId'), isFalse);
     },
   );
+  test(
+    'release rejects placeholder IDs and text even with matching approvals',
+    () {
+      for (final change in [
+        for (final key in ['id', 'buildingId'])
+          for (final prefix in ['DeV', 'demo', 'FIXTURE', 'test', 'mock'])
+            for (final suffix in ['', '-1', '_1']) {key: '$prefix$suffix'},
+        for (final word in ['仮店舗', '仮料理', '青葉街区', '開発用ダミー'])
+          {'floor': '1F・$word'},
+      ]) {
+        final updated = {...values, ...change};
+        final shared = {'storeId': updated['id'], 'values': updated};
+        expect(
+          () => release.buildRows(
+            [
+              {...store, ...shared},
+            ],
+            [
+              {...term, ...shared},
+            ],
+            built,
+          ),
+          throwsFormatException,
+          reason: change.toString(),
+        );
+      }
+    },
+  );
   test('release rejects fixtures, missing approvals, altered values and expired permissions', () {
     for (final (s, t) in [
       ({...store, 'origin': 'fixture'}, term),
