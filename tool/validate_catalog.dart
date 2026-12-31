@@ -156,7 +156,12 @@ List<Map<String, dynamic>> buildRows(
       'approvalId storeId providerItemKey sourceUrl checkedAt licenseExpiry redistributionAllowed deviceStorageAllowed immediateRemovalRequired deletionConditions attribution values',
     );
     final id = clean(t['approvalId']);
-    if (approvals.containsKey(id)) invalid();
+    if (approvals.containsKey(id) ||
+        t['redistributionAllowed'] != true ||
+        t['deviceStorageAllowed'] != true ||
+        t['immediateRemovalRequired'] != false) {
+      invalid();
+    }
     approvals[id] = t;
   }
   final rows = <Map<String, dynamic>>[];
@@ -190,9 +195,6 @@ List<Map<String, dynamic>> buildRows(
       final t = approvals[key];
       if (t == null ||
           t['storeId'] != id ||
-          t['redistributionAllowed'] != true ||
-          t['deviceStorageAllowed'] != true ||
-          t['immediateRemovalRequired'] != false ||
           utcSecond(t['checkedAt']).isAfter(built)) {
         invalid();
       }

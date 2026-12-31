@@ -96,7 +96,25 @@ class Store {
     this.attribution,
   );
 
-  factory Store._parse(Object? raw) {
+  /// 端末への保存を許可した公開項目だけを返す。
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'buildingId': buildingId,
+    'floor': floor,
+    'lat': lat,
+    'lon': lon,
+    'radiusM': radiusM,
+    'exclusive': exclusive,
+    'dish': dish,
+    'postUrl': postUrl,
+    'mapUrl': mapUrl,
+    'validUntil': validUntil.toIso8601String().replaceFirst('.000Z', 'Z'),
+    'attribution': attribution,
+  };
+
+  /// 台帳とキャッシュで共通の公開店舗行を検証する。
+  factory Store.parse(Object? raw) {
     final m = fields(
       raw,
       'id name buildingId floor lat lon radiusM exclusive dish postUrl mapUrl validUntil attribution',
@@ -165,7 +183,7 @@ class Catalog {
     final buildings = <String, List<Store>>{};
     final units = <(String, String, String)>{};
     for (final row in rows) {
-      final s = Store._parse(row);
+      final s = Store.parse(row);
       if (!builtAt.isBefore(s.validUntil) ||
           byId.containsKey(s.id) ||
           !units.add((s.buildingId, s.floor, s.name))) {

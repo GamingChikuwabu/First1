@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/utils/acceptance_timing.dart';
 import '../data/catalog_repository.dart';
 import '../data/device_repository.dart';
+import '../data/store_cache_repository.dart';
 import '../domain/catalog.dart';
 import '../domain/store_matching.dart';
 import '../domain/store_link.dart';
@@ -15,6 +16,9 @@ final deviceProvider = Provider((ref) => DeviceRepository());
 
 /// 店舗台帳の取得元。
 final repositoryProvider = Provider((ref) => CatalogRepository());
+
+/// 端末の単独店舗キャッシュを管理する。
+final cacheProvider = Provider((ref) => const StoreCacheRepository());
 
 /// 掲載期限の判定に使用する時計。
 final clockProvider = Provider((ref) => CatalogClock(DateTime.now));
@@ -31,6 +35,7 @@ enum Phase {
   appSettings,
   off,
   unavailable,
+  saveFailed,
   empty,
   corrupt,
   expired,
@@ -138,102 +143,197 @@ class StoreViewModel extends Notifier<StoreState> {
     if (old > 0) await _device.cancel(old);
     if (!ref.mounted || generation != _generation) return;
     final loading = _load();
+    final reading = ref.read(cacheProvider).read();
     final permissionTimer = startMeasurement();
     final permission = await _device.permission(request: request);
     if (!ref.mounted || generation != _generation) return;
     finishMeasurement('permission', permissionTimer);
-    if (permission != 'fine') {
-      state = StoreState(
-        permission == 'denied' ? Phase.denied : Phase.appSettings,
-      );
-      return;
-    }
-    final enabled = await _device.enabled();
+    final enabled = permission == 'fine' && await _device.enabled();
     if (!ref.mounted || generation != _generation) return;
-    if (!enabled) {
-      state = const StoreState(Phase.off);
-      return;
-    }
-    // Start a fresh fix while the bundle is being decoded on cold starts.
-    final pending = saved == null ? _device.locate(generation) : null;
+    final guidance = switch (permission) {
+      'fine' => enabled ? null : Phase.off,
+      'denied' => Phase.denied,
+      _ => Phase.appSettings,
+    };
+    final pending = enabled && saved == null
+        ? _device.locate(generation)
+        : null;
     final catalog = await loading;
     if (!ref.mounted || generation != _generation) return;
     _catalog = catalog;
-    if (!_usable()) {
-      return _device.cancel(generation);
+    final initialFailure = _assess().failure;
+    if (initialFailure != null && pending != null) {
+      unawaited(_device.cancel(generation));
+    }
+    final read = await reading;
+    if (!ref.mounted || generation != _generation) return;
+    final check = _assess();
+    final failure = initialFailure ?? check.failure;
+    if (failure != null) {
+      if (initialFailure == null && pending != null) {
+        unawaited(_device.cancel(generation));
+      }
+      return _invalidate(guidance ?? failure);
+    }
+    final cached = read.cache?.resolve(catalog!, check.now!);
+    if (read.corrupt || (read.cache != null && cached == null)) {
+      final deleted = await ref.read(cacheProvider).delete();
+      if (!ref.mounted || generation != _generation) return;
+      if (!deleted) {
+        if (pending != null) unawaited(_device.cancel(generation));
+        state = const StoreState(Phase.saveFailed);
+        return;
+      }
+    }
+    if (guidance != null) {
+      state = StoreState(guidance);
+      return;
     }
     if (saved != null && saved.revision == catalog!.revision) {
-      final s = catalog.byId[saved.id];
-      final now = ref.read(clockProvider).evaluate(catalog);
-      if (s != null && now != null && now.isBefore(s.validUntil)) {
-        _showDetail(s, restored: true);
+      final row = catalog.byId[saved.id];
+      final restored = _assess();
+      if (restored.failure != null) return _invalidate(restored.failure);
+      final now = restored.now!;
+      if (row != null && now.isBefore(row.validUntil)) {
+        _showDetail(row, restored: true);
         _schedule(now);
         return;
       }
     }
     final result = await (pending ?? _device.locate(generation));
     if (!ref.mounted || generation != _generation) return;
-    if (result.fix == null) {
-      state = StoreState(switch (result.status) {
+    final current = _assess();
+    if (current.failure != null) return _invalidate(current.failure);
+    final fix = result.fix;
+    if (fix == null) {
+      final phase = switch (result.status) {
         'denied' => Phase.denied,
         'coarse' => Phase.appSettings,
         'off' => Phase.off,
         _ => Phase.unavailable,
-      });
+      };
+      if (cached != null && !current.now!.isBefore(cached.validUntil)) {
+        return _invalidate(phase);
+      }
+      state = StoreState(phase);
       return;
     }
-    _fix = result.fix;
-    _evaluate();
+    _fix = fix;
+    return _identify(generation, catalog!, fix, current.now!, cached);
   }
 
-  bool _usable() {
+  ({DateTime? now, Phase? failure}) _assess() {
     final catalog = _catalog;
-    if (catalog == null) {
-      state = const StoreState(Phase.corrupt);
-      return false;
-    }
+    if (catalog == null) return (now: null, failure: Phase.corrupt);
     final now = ref.read(clockProvider).evaluate(catalog);
-    if (now == null) {
-      state = const StoreState(Phase.clock);
-      return false;
-    }
+    if (now == null) return (now: null, failure: Phase.clock);
     if (!catalog.byId.values.any((s) => now.isBefore(s.validUntil))) {
-      state = const StoreState(Phase.expired);
-      return false;
+      return (now: null, failure: Phase.expired);
     }
-    return true;
+    return (now: now, failure: null);
   }
 
-  void _evaluate() {
-    if (!_usable()) return;
-    final catalog = _catalog!;
-    final now = ref.read(clockProvider).evaluate(catalog);
-    if (now == null) {
-      state = const StoreState(Phase.clock);
-      return;
-    }
-    final old = state.store;
-    final fix = _fix;
-    if (old != null && now.isBefore(old.validUntil)) {
+  Future<void> _identify(
+    int generation,
+    Catalog catalog,
+    Fix fix,
+    DateTime now,
+    Store? cached,
+  ) async {
+    final timer = startMeasurement();
+    final hit = cached != null && cacheHit(catalog, cached, fix, now);
+    recordCacheOutcome(hit);
+    if (hit) {
+      finishMeasurement('match', timer);
+      _showDetail(cached);
       _schedule(now);
       return;
     }
-    if (fix == null) {
+    var match = matchStores(catalog, fix, now);
+    finishMeasurement('match', timer);
+    final cache = ref.read(cacheProvider);
+    if (cached != null) {
+      final deleted = await cache.delete();
+      if (!ref.mounted || generation != _generation) return;
+      if (!deleted) {
+        state = const StoreState(Phase.saveFailed);
+        return;
+      }
+      // 削除待ちに候補の期限が変わり得るため、再判定してから保存する。
+      final current = _assess();
+      if (current.failure != null) {
+        state = StoreState(current.failure!);
+        return;
+      }
+      if (match.candidates.any(
+        (row) => !current.now!.isBefore(row.validUntil),
+      )) {
+        match = matchStores(catalog, fix, current.now!);
+      }
+      now = current.now!;
+    }
+    final store = match.automatic;
+    if (store == null) {
+      _showCandidates(match.candidates, now);
+      return;
+    }
+    final written = await cache.write(catalog, store);
+    if (!ref.mounted || generation != _generation) return;
+    if (!written) {
+      state = const StoreState(Phase.saveFailed);
+      return;
+    }
+    final current = _assess();
+    if (current.failure != null || !current.now!.isBefore(store.validUntil)) {
+      return _invalidate(current.failure);
+    }
+    _showDetail(store);
+    _schedule(current.now!);
+  }
+
+  Future<void> _invalidate(Phase? failure) async {
+    final generation = _generation;
+    _expiry?.cancel();
+    _external = null;
+    _fix = null;
+    state = const StoreState(Phase.loading);
+    final deleted = await ref.read(cacheProvider).delete();
+    if (!ref.mounted || generation != _generation) return;
+    if (!deleted) {
+      state = const StoreState(Phase.saveFailed);
+    } else if (failure != null) {
+      state = StoreState(failure);
+    } else {
+      return refresh();
+    }
+  }
+
+  void _showCandidates(List<Store> rows, DateTime now) {
+    state = StoreState(
+      rows.isEmpty ? Phase.empty : Phase.candidates,
+      candidates: List.unmodifiable(rows),
+    );
+    _schedule(now);
+  }
+
+  void _evaluate() {
+    final check = _assess();
+    final now = check.now;
+    final old = state.store;
+    if (now == null || (old != null && !now.isBefore(old.validUntil))) {
+      unawaited(_invalidate(check.failure));
+      return;
+    }
+    if (old != null) {
+      _schedule(now);
+      return;
+    }
+    final match = matchStores(_catalog!, _fix!, now);
+    if (match.automatic != null) {
       unawaited(refresh());
       return;
     }
-    final matchTimer = startMeasurement();
-    final match = matchStores(catalog, fix, now);
-    finishMeasurement('match', matchTimer);
-    if (match.automatic case final store?) {
-      _showDetail(store);
-    } else {
-      state = StoreState(
-        match.candidates.isEmpty ? Phase.empty : Phase.candidates,
-        candidates: List.unmodifiable(match.candidates),
-      );
-    }
-    _schedule(now);
+    _showCandidates(match.candidates, now);
   }
 
   void _schedule(DateTime now) {
@@ -249,6 +349,7 @@ class StoreViewModel extends Notifier<StoreState> {
 
   /// 掲載期限を再確認して候補中の [id] を選択する。
   void select(String id) {
+    if (state.phase != Phase.candidates) return;
     _evaluate();
     for (final s in state.candidates) {
       if (s.id == id) {

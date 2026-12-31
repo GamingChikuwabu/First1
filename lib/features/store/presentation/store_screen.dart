@@ -180,6 +180,11 @@ class _StoreStatusView extends ConsumerWidget {
           const _Heading('現在地を取得できません'),
           _ActionButton('再試行', vm.refresh),
         ],
+        Phase.saveFailed => [
+          const _Heading('店舗情報を保存できませんでした'),
+          const Text('端末の空き容量を確認して再試行してください'),
+          _ActionButton('再試行', vm.refresh),
+        ],
         Phase.empty => [
           const _Heading('該当する店舗がありません'),
           _ActionButton('再試行', vm.refresh),

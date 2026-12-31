@@ -42,6 +42,50 @@ void main() {
     'values': values,
   };
   test(
+    'all terms require explicit redistribution, storage and removal flags',
+    () {
+      for (final key in [
+        'redistributionAllowed',
+        'deviceStorageAllowed',
+        'immediateRemovalRequired',
+      ]) {
+        for (final value in [
+          null,
+          !(term[key] as bool),
+          term[key].toString(),
+          1,
+        ]) {
+          final invalid = {...term, key: value};
+          expect(
+            () => release.buildRows([store], [invalid], built),
+            throwsFormatException,
+          );
+          expect(
+            () => release.buildRows(
+              [store],
+              [
+                term,
+                {...invalid, 'approvalId': 'unused'},
+              ],
+              built,
+            ),
+            throwsFormatException,
+          );
+        }
+        expect(
+          () => release.buildRows(
+            [store],
+            [
+              {...term}..remove(key),
+            ],
+            built,
+          ),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+  test(
     'public row includes only approved fields, credits and earliest deadline',
     () {
       final row = release.buildRows([store], [term], built).single;

@@ -18,6 +18,8 @@ int _unicodeOrder(String left, String right) {
   return b.moveNext() ? -1 : 0;
 }
 
+const _earthRadius = 6371000;
+
 double _distance(Fix fix, Store store) {
   const radians = math.pi / 180;
   final a =
@@ -25,7 +27,7 @@ double _distance(Fix fix, Store store) {
       math.cos(fix.lat * radians) *
           math.cos(store.lat * radians) *
           math.pow(math.sin((store.lon - fix.lon) * radians / 2), 2);
-  return 2 * 6371000 * math.asin(math.sqrt(a.clamp(0, 1)));
+  return 2 * _earthRadius * math.asin(math.sqrt(a.clamp(0, 1)));
 }
 
 /// [catalog] から [now] に有効な [fix] 周辺の候補と自動選択可能な店舗を求める。
@@ -65,4 +67,25 @@ double _distance(Fix fix, Store store) {
         ? s
         : null,
   );
+}
+
+/// [cached] が [matchStores] の唯一の自動確定店舗になるかをソートせず判定する。
+bool cacheHit(Catalog catalog, Store cached, Fix fix, DateTime now) {
+  if (!cached.exclusive ||
+      !now.isBefore(cached.validUntil) ||
+      catalog.byId[cached.id] != cached ||
+      _distance(fix, cached) + fix.accuracy > cached.radiusM) {
+    return false;
+  }
+  for (final other in catalog.byId.values) {
+    if (other == cached || !now.isBefore(other.validUntil)) continue;
+    final limit = other.radiusM + fix.accuracy;
+    // 緯度差の下界に丸め誤差の余裕を持たせ、境界上の競合を見逃さない。
+    if (_earthRadius * (other.lat - fix.lat).abs() * (math.pi / 180) >
+        limit + 1e-6) {
+      continue;
+    }
+    if (_distance(fix, other) <= limit) return false;
+  }
+  return true;
 }

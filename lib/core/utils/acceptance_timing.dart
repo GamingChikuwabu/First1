@@ -15,3 +15,12 @@ void finishMeasurement(String phase, Stopwatch? watch) {
     );
   }
 }
+
+/// 受入試験だけで店舗を識別しない判定結果を記録する。
+void recordCacheOutcome(bool hit) {
+  if (appFlavor == 'acceptance') {
+    debugPrintSynchronously(
+      'First1Timing cache_outcome=${hit ? 'hit' : 'miss'}',
+    );
+  }
+}

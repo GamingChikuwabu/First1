@@ -19,6 +19,7 @@ import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     private val manager by lazy { getSystemService(Context.LOCATION_SERVICE) as LocationManager }
@@ -27,12 +28,29 @@ class MainActivity : FlutterActivity() {
     private var pendingPermission: MethodChannel.Result? = null
     private var active: Attempt? = null
     private var foreground = false
+    private val cacheExecutor = Executors.newSingleThreadExecutor()
+    private var attached = false
+    private var channel: MethodChannel? = null
+
+    private fun cacheIO(result: MethodChannel.Result, fallback: Any, operation: (StoreCacheFile) -> Any) {
+        cacheExecutor.execute {
+            val response = try {
+                operation(StoreCacheFile(noBackupFilesDir.toPath().resolve("store_cache")))
+            } catch (_: Exception) {
+                fallback
+            }
+            handler.post { if (attached) result.success(response) }
+        }
+    }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).edit()
             .remove("flutter.maxSeenUtc").remove("maxSeenUtc").apply()
-        MethodChannel(engine.dartExecutor.binaryMessenger, "first1/device").setMethodCallHandler { call, result ->
+        attached = true
+        channel = MethodChannel(engine.dartExecutor.binaryMessenger, "first1/device")
+        channel?.setMethodCallHandler { call, result ->
+            if (!attached) return@setMethodCallHandler
             val args = call.arguments as? Map<*, *>
             val generation = when (val value = args?.get("generation")) {
                 is Long -> value
@@ -40,6 +58,9 @@ class MainActivity : FlutterActivity() {
                 else -> 0L
             }
             when (call.method) {
+                "readStoreCache" -> cacheIO(result, StoreCacheFile.corrupt) { it.read() }
+                "writeStoreCache" -> cacheIO(result, "ioError") { it.write(args?.get("payload") as? String) }
+                "deleteStoreCache" -> cacheIO(result, "ioError") { it.delete() }
                 "permission" -> result.success(permission())
                 "requestPermission" -> {
                     if (!foreground || pendingPermission != null || permission() == "fine") result.success(permission())
@@ -111,10 +132,22 @@ class MainActivity : FlutterActivity() {
 
     override fun onStart() { super.onStart(); foreground = true }
     override fun onStop() { foreground = false; active?.finish("cancelled"); super.onStop() }
-    override fun onDestroy() {
+    private fun detach() {
+        attached = false
+        channel?.setMethodCallHandler(null)
+        channel = null
+        cacheExecutor.shutdown()
         active?.finish("cancelled")
-        pendingPermission?.success("denied")
         pendingPermission = null
+    }
+
+    override fun cleanUpFlutterEngine(engine: FlutterEngine) {
+        detach()
+        super.cleanUpFlutterEngine(engine)
+    }
+
+    override fun onDestroy() {
+        detach()
         super.onDestroy()
     }
 
@@ -187,7 +220,7 @@ class MainActivity : FlutterActivity() {
                 android.util.Log.i("First1Timing", "locate_ms=" + elapsedMs)
             }
             try { manager.removeUpdates(this) } catch (_: RuntimeException) {}
-            result.success(value)
+            if (attached) result.success(value)
         }
     }
 }
