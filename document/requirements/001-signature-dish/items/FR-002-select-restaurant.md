@@ -9,6 +9,7 @@ design_doc:
   - "[[DB-001-catalog-schema]]"
   - "[[DES-001-location]]"
   - "[[DES-002-screen]]"
+  - "[[DES-005-acceptance]]"
 updated: 2026-12-31
 ---
 

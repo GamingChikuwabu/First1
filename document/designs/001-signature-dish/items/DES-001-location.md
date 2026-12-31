@@ -6,43 +6,72 @@ category: DES
 req_ids:
   - "[[FR-001-identify-restaurant]]"
   - "[[FR-002-select-restaurant]]"
-  - "[[NFR-005-location-privacy]]"
   - "[[FR-005-missing-information]]"
   - "[[NFR-001-display-time]]"
+  - "[[NFR-002-offline-recovery]]"
+  - "[[NFR-005-location-privacy]]"
 status: draft
-updated: 2026-12-29
+updated: 2026-12-31
 ---
 
 ## 概要・目的
-前景測位と店舗判定。権限確認後に限り Android の測位アダプターを呼ぶ。現在の測位結果を端末内で台帳と照合する。Flutter⇔Android 間の境界チャネル仕様は [[API-001-device-channel]]、照合対象スキーマは [[DB-001-catalog-schema]] に従う。
+前景再測位、店舗範囲照合、および端末ローカル 1 件キャッシュのヒット／ミス／範囲外削除判定。起動のたびに権限確認後に限り Android の測位アダプターを呼び、現在の測位結果を同梱台帳および有効な端末キャッシュと照合する。Flutter⇔Android 間の境界チャネル仕様は [[API-001-device-channel]]、台帳およびローカル 1 件キャッシュのスキーマ・禁止項目は [[DB-001-catalog-schema]]、時刻・台帳版との整合削除ルールは [[DES-003-catalog]] に従う。
 
 ## 設計詳細
-- 起動時に台帳読込と権限確認を並行する。精確な位置の用途を説明し利用者操作で前景のFineとCoarseを同時要求する。拒否は再要求、恒久拒否・概算のみはアプリ設定、位置サービスOFFは位置設定へ案内する。精確な位置の許可を再確認するまで位置APIを呼ばない。
-- KotlinのLocationManagerに対し、精確な位置の許可・サービスON確認後、各試行開始時に存在し有効なGPS_PROVIDERとNETWORK_PROVIDERだけを対象集合Pとして固定する。既知位置読取・更新要求ともPだけを使用し、fused・passiveは参照しない。Pが空、読取例外、途中でproviderが無効化された場合はunavailable（権限取消はdenied）として終了し、再試行時にPを作り直す。Pの各providerの既知位置を読む。水平精度が有限で0超20m以下、SystemClock.elapsedRealtimeNanos() と Location.elapsedRealtimeNanos の差が0〜5秒のfixを採用する。複数なら新しい順、同時なら精度の良い順。不適合なら登録したproviderから更新を待ち、粗いfixは無視し、開始から単調時計で3秒でtimeout。成功・失敗・取消の全経路でremoveUpdatesする。
-- Flutter⇔Kotlin 境界は `MethodChannel("first1/device")` を使用し、`permission` / `requestPermission` / `serviceEnabled` / `openSettings` / `locate` / `cancel` の詳細契約（引数・戻り値・ステータスコード・世代管理・冪等取消）は [[API-001-device-channel]] に従う。新規呼出・再試行前に旧世代を取消し、Dart側も旧応答を無視する。
-- UTC期限内の行だけで照合する。基準点は客席領域の代表中心。Haversine式 d=2R asin(sqrt(clamp(a,0,1)))、a=sin²(Δ緯度/2)+cos(緯度1)cos(緯度2)sin²(Δ経度/2)、ラジアン、R=6371000m。倍精度の未丸め値でd≦radiusM+accuracyMの行を抽出し、該当buildingIdの全有効行を展開してidで重複排除する。1件かつexclusiveかつd+accuracyM≦radiusMのみ自動確定。0件は再試行、他は距離・階・店名・idの順（数値距離、文字列はUnicode順）で選択する。
-- inactiveは権限ダイアログを含むため維持。hidden/pausedではネイティブ測位を取消し座標を消去。外部リンク起動時だけ確定店舗IDをメモリに退避する。resumed時の復元は [[DES-002-screen]] に従い、通常の背景復帰は新規照合。detached・プロセス終了で全破棄。座標・店舗ID・選択は例外文も含めログや永続領域へ出力しない。
+- **起動時の並行読込・先行測位・キャッシュ事前整合検証:** 起動および再試行の開始直後に、同梱台帳読込・端末ローカル 1 件キャッシュ読込（`readStoreCache`）・権限確認（`permission` / `serviceEnabled`）の 3 系統を並行開始する。
+  - **権限 OK かつ位置サービス ON の場合（並行先行測位）:** `permission == "fine"` かつ `serviceEnabled == true` を確認した直後（外部リンク復帰による復元でない限り）、台帳読込・キャッシュ読込・事前検証の完了を待たずに即座に `locate(generation)` を先行開始する（[[DES-005-acceptance]] のヒット時 500ms 予算の並行前提を満たす）。測位と並行して台帳と時計の評価およびキャッシュの厳格検証（`status != "corrupt"`・`cacheSchemaVersion == 1`・`flavor` 一致・`catalogRevision` / `catalogBuiltAt` 一致・`store.exclusive == true`・`catalog.byId[id]` との全 13 項目完全一致・`now < store.validUntil`）を実行し、1 項目でも不整合・失効・破損・台帳破損・時計異常・全件失効があれば即座に `deleteStoreCache()` で物理削除する（`readStoreCache` が `"corrupt"` を返した場合も確実削除検証のため Dart 側から `deleteStoreCache()` を呼ぶ）。台帳破損・時計異常・全件失効・`deleteStoreCache` の `"ioError"` を検出した場合は、進行中の測位を即座に `cancel(generation)` で取り消して該当画面（`Phase.corrupt` / `Phase.clock` / `Phase.expired` / `Phase.saveFailed`）へ遷移する。
+  - **権限未許可または位置サービス OFF の場合（測位 0 回と先行削除）:** `permission != "fine"` または `!serviceEnabled` の場合は `locate` を一切呼ばない（測位呼出 0 回を厳守）。その上で並行開始済みの台帳・キャッシュ読込完了を待ち、キャッシュが `"corrupt"`・失効・無効化・台帳破損・時計異常・全件失効に該当する場合は `deleteStoreCache()` の完了を待ってから画面へ遷移する（非起動中に失効・無効化していたキャッシュを次の利用に先立ち確実に削除する）。
+  - **重複異常時の表示優先順位:** 権限未許可／位置サービス OFF と台帳異常・削除失敗が重複した場合は、(1) `deleteStoreCache` の `"ioError"`（失効・破損キャッシュの確実削除失敗時は安全側として `Phase.saveFailed` を最優先）、(2) 権限未許可／位置サービス OFF（`Phase.denied` / `Phase.appSettings` / `Phase.off` — 利用者が位置利用を許可・有効化していない段階では権限・設定案内を優先し、非表示の失効キャッシュのみ先行削除済みとする）、の順に優先する。精確な位置許可かつ位置サービス ON の場合は台帳破損・時計異常・全件失効を測位結果より優先して `cancel(generation)` する。いずれの経路でも有効なキャッシュを含め、今回の測位で同一店舗かつ唯一該当と確認するまで画面へ確定表示しない。
+- **権限確認・前景測位（起動ごとの再測位）:** 精確な位置の用途を説明し利用者操作で前景の Fine と Coarse を同時要求する。拒否は再要求、恒久拒否・概算のみはアプリ設定、位置サービス OFF は位置設定へ案内し、精確な位置の許可を再確認するまで位置 API を呼ばない。有効キャッシュが存在しても権限拒否・測位不能時はキャッシュを使用・表示しない。
+- Kotlin の `LocationManager` に対し、精確な位置の許可・サービス ON 確認後、各試行開始時に存在し有効な `GPS_PROVIDER` と `NETWORK_PROVIDER` だけを対象集合 P として固定する。既知位置読取・更新要求とも P だけを使用し、`fused`・`passive` は参照しない。P が空、読取例外、途中で provider が無効化された場合は `unavailable`（権限取消は `denied`）として終了し、再試行時に P を作り直す。P の各 provider の既知位置を読む。水平精度が有限で 0 超 20m 以下、`SystemClock.elapsedRealtimeNanos()` と `Location.elapsedRealtimeNanos` の差が 0〜5 秒の fix を採用する。複数なら新しい順、同時なら精度の良い順。不適合なら登録した provider から更新を待ち、粗い fix は無視し、開始から単調時計で 3 秒で `timeout`。成功・失敗・取消の全経路で `removeUpdates` する。
+- Flutter⇔Kotlin 境界は `MethodChannel("first1/device")` を使用し、`permission` / `requestPermission` / `serviceEnabled` / `openSettings` / `locate` / `cancel` および `readStoreCache` / `writeStoreCache` / `deleteStoreCache` の詳細契約（引数・戻り値・ステータスコード・世代管理・冪等取消・原子的書込）は [[API-001-device-channel]] に従う。新規呼出・再試行前に旧世代を取消し、Dart 側も旧応答を無視する。
+- **距離算出式と範囲判定:** UTC 期限内（`now < validUntil`）の行だけで照合する。基準点は客席領域の代表中心。Haversine 式 `d = 2R asin(sqrt(clamp(a, 0, 1)))`、`a = sin²(Δ緯度/2) + cos(緯度1)cos(緯度2)sin²(Δ経度/2)`、ラジアン、`R = 6371000m`。倍精度の未丸め値を使用する。
+- **キャッシュヒット高速化経路（[[FR-001-identify-restaurant]]・[[NFR-001-display-time]]）:**
+  - 事前検証を通過した有効キャッシュ店舗 A が存在する場合、測位完了直後にまず店舗 A 単体の距離 `dA` を計算し、`A.exclusive == true` かつ `dA + accuracyM <= A.radiusM` かつ `now < A.validUntil` を判定する。
+  - A の単独包含条件を満たす場合のみ、台帳内の他有効行（`id != A.id` かつ `now < validUntil`）について IEEE 754 丸め誤差の微小安全マージンを含めた球面緯度差の下界 `R * |store.lat - fix.lat| * (pi / 180) > store.radiusM + accuracyM + 1e-6` で遠方行を前段除外し、通過した近傍行のみ Haversine 距離を計算して `d <= store.radiusM + accuracyM` となる競合店舗を 1 件でも検出した時点で早期終了する。
+  - 競合店舗が 0 件であれば **キャッシュヒット** として確定し、候補一覧の構築・ソートやキャッシュ書込を行わず、キャッシュ済み店舗 A を即座に確定表示する（通信遮断・圏外時も同一経路で再利用可能）。
+  - 店舗 A が範囲外（`dA + accuracyM > A.radiusM`）または他店舗が競合した場合はキャッシュミスとし、全件照合経路へ移行する。
+- **キャッシュミス時の全件照合・原子的保存・範囲外削除:**
+  - 全有効行で `d <= radiusM + accuracyM` を満たす行を抽出し、該当 `buildingId` の全有効行を展開して `id` で重複排除する。
+  - **単独一意特定（1 件かつ `exclusive == true` かつ `d + accuracyM <= radiusM`）:** 旧キャッシュ（別店舗 A 等）が残っていれば先に `deleteStoreCache` で物理削除を完了させ、続けて今回特定した店舗のキャッシュを `writeStoreCache` で原子的に書き込み、`"saved"` の返却と現在世代・時計・有効期限（`now < store.validUntil`）の再確認が完了してから結果を表示する。`deleteStoreCache` または `writeStoreCache` が `"ioError"` / `"invalid"` を返した場合は確定結果を表示せず、保存失敗画面（[[DES-002-screen]]）へ遷移し再試行を案内する。また `writeStoreCache` が `"saved"` を返した直後の再確認で期限切れ（`now >= store.validUntil`）または時計異常を検出した場合は、確定結果を表示せず書き込んだ直後のキャッシュを即座に `deleteStoreCache()` で物理削除（`"ioError"` 時は `Phase.saveFailed`）した上で、該当状態（`Phase.clock` / `Phase.expired`、または再評価による `Phase.empty`・候補更新）へ遷移する。
+  - **候補 0 件（範囲外確認）または複数候補／非自動確定（候補 1 件以上で単独自動確定条件を満たさない場合）:** 既存キャッシュが存在すれば即座に `deleteStoreCache` で物理削除する（削除失敗時は保存／ストレージ失敗画面へ遷移）。候補 0 件は再試行案内、複数候補等は距離・階・店名・`id` の順（数値距離、文字列は Unicode 順）で候補一覧を提示する。候補の一つがキャッシュ済みであっても選択前に店舗を確定せず、利用者の手動選択結果もキャッシュへ保存しない（[[FR-002-select-restaurant]]）。
+- **ライフサイクルとプライバシー:** `inactive` は権限ダイアログを含むため維持。`hidden` / `paused` ではネイティブ測位を取消し座標と画面上の確定結果を消去する。外部リンク起動時だけ確定店舗 ID と台帳版を揮発メモリに退避する。`resumed` 時の復元は [[DES-002-screen]] に従い、通常の背景復帰は新規再測位・再照合を行う。`detached`・プロセス終了でメモリ状態を全破棄する。利用者の測位座標・測位／来店時刻・候補一覧・手動選択履歴・店舗 ID・URL は例外文を含めログへ一切出力せず、永続領域には [[DB-001-catalog-schema]] で許容された直近一意特定店舗 1 件のみを保持する。
 
 ```mermaid
 flowchart TD
-  S["起動（台帳読込と権限確認を並行）"] --> P1{"精確な位置許可かつサービスON"}
-  P1 -->|いいえ| G["権限要求 / アプリ設定 / 位置設定へ案内"]
-  P1 -->|はい| P2["有効な GPS・NETWORK のみ集合Pに固定"]
-  P2 -->|P空・読取例外| U["unavailable で終了（再試行案内）"]
-  P2 -->|権限取消| D["denied で終了（権限・設定案内）"]
+  S["起動（権限確認・台帳読込・readStoreCacheを並行開始）"] --> P1{"精確な位置許可(fine) かつ サービスON"}
+  P1 -->|いいえ locate 0回| V0["並行開始済みの台帳・キャッシュ完了待機と事前検証（不整合・失効・corruptはdeleteStoreCache）"]
+  V0 -->|deleteStoreCacheがioError| SF["保存失敗画面（再試行案内・結果非表示）"]
+  V0 -->|deleted または 削除不要| G["権限要求 / アプリ設定 / 位置設定へ案内（キャッシュ非表示）"]
+  P1 -->|はい| PAR["locate(generation)を先行開始し、並行して台帳・時計・キャッシュ事前検証"]
+  PAR -->|事前検証でdeleteStoreCacheがioError| C1["cancel(generation)後に保存失敗画面"]
+  PAR -->|台帳破損・時計異常・全件失効（キャッシュ削除済）| C2["cancel(generation)後に破損・時計・失効案内"]
+  PAR -->|事前検証通過| P2["有効な GPS・NETWORK のみ集合Pに固定"]
+  P2 -->|P空・読取例外| U["unavailable で終了（再試行案内・キャッシュ非表示）"]
+  P2 -->|権限取消| D["denied で終了（権限・設定案内・キャッシュ非表示）"]
   P2 -->|P非空| K{"Pの既知位置が精度0超20m以下かつ0〜5秒"}
-  K -->|適合| M["UTC有効行をHaversine照合・buildingId展開"]
+  K -->|適合| H{"有効キャッシュAあり かつ dA+acc≦A.radiusM かつ 他有効店競合なし"}
   K -->|不適合| W["Pへ更新登録（粗いfix無視・単調時計3秒timeout）"]
-  W -->|適合fix取得| M
-  W -->|3秒超過| T["timeout で終了（再試行案内）"]
+  W -->|適合fix取得| H
+  W -->|3秒超過| T["timeout で終了（再試行案内・キャッシュ非表示）"]
   W -->|取消| X["cancelled で終了（座標破棄）"]
   W -->|途中無効化・読取例外| U
   W -->|権限取消| D
-  M -->|0件| R["候補なし（再試行）"]
-  M -->|1件・exclusive・d+acc≦radiusM| A["自動確定"]
-  M -->|その他| C["距離・階・店名・id順で候補選択"]
+  H -->|はい ヒット| HIT["書込なしでキャッシュ店舗Aを即座に確定表示"]
+  H -->|いいえ ミス| M["UTC有効行を全件Haversine照合・buildingId展開"]
+  M -->|1件・exclusive・d+acc≦radiusM| SW["旧キャッシュあればdeleteStoreCache後にwriteStoreCache完了待機"]
+  SW -->|saved かつ 世代・時計・期限OK| A["確定結果を表示"]
+  SW -->|saved直後に期限切れ・時計異常| SWDEL["即時deleteStoreCache後に時計・失効・再評価へ遷移（ioErrorは保存失敗）"]
+  SW -->|invalid または ioError| SF
+  M -->|0件| RDEL["既存キャッシュあればdeleteStoreCache"]
+  RDEL -->|deleted| R["候補なし（再試行案内）"]
+  RDEL -->|ioError| SF
+  M -->|その他 複数候補・非自動確定| CDEL["既存キャッシュあればdeleteStoreCache"]
+  CDEL -->|deleted| C["距離・階・店名・id順で候補選択（手動選択は保存しない）"]
+  CDEL -->|ioError| SF
 ```
 
 ## 実装・検証チェックリスト
-- [ ] 単独店舗、境界上、上下階、同名、古い位置、概算位置、拒否、権限取消で分岐を検証する。
-- [ ] 拒否時の測位呼び出しが0回であることと、終了後のログ・端末保存領域を検査する。
+- [ ] 初回（キャッシュなし）、同一店舗ヒット、別店舗切替（A→B）、範囲外（0 件）、境界上、上下階、同名、複数候補中にキャッシュ店舗が含まれる場合、手動選択後の再起動、古い位置、概算位置、拒否、権限取消、保存失敗（`ioError` / `invalid`）の各分岐を検証する。
+- [ ] キャッシュヒット高速化経路が全件照合 `matchStores` と完全に同値（競合店舗を見逃さず、誤ヒット 0 件）であることを単体テストで検証する。
+- [ ] 拒否時の測位呼び出しが 0 回であること、および終了後のログ・端末保存領域に利用者座標・測位／来店時刻・候補一覧・手動選択履歴・旧店舗キャッシュが残らないことを検査する。
