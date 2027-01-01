@@ -89,7 +89,7 @@ class _LocationAdvice extends ConsumerWidget {
         '位置情報の読み取り中にエラーが発生しました。時間をおいて再試行してください',
       ),
       LocateFailureReason.timeoutNoFix => const Text(
-        '3秒以内に現在地を受信できませんでした。窓際や屋外など電波の届きやすい場所で再試行してください',
+        '時間内に現在地を受信できませんでした。窓際や屋外など電波の届きやすい場所で再試行してください',
       ),
       LocateFailureReason.timeoutInaccurate => const Text(
         '取得した現在地の精度が不十分なため特定できませんでした。見通しの良い場所で再試行してください',

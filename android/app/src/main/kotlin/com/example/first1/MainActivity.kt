@@ -162,7 +162,7 @@ class MainActivity : FlutterActivity() {
     private inner class Attempt(val generation: Long, private val result: MethodChannel.Result) : LocationListener {
         private val started = SystemClock.elapsedRealtimeNanos()
         private val rejected = mutableSetOf<FixResult>()
-        private val deadline = started + 3_000_000_000L
+        private val deadline = started + LOCATE_TIMEOUT_NANOS
         private lateinit var providers: List<String>
         private val timeout = Runnable { checkState(expired = true) }
 
@@ -243,7 +243,7 @@ class MainActivity : FlutterActivity() {
             active = null
             handler.removeCallbacks(timeout)
             if (BuildConfig.FLAVOR == "acceptance") {
-                val elapsedMs = (SystemClock.elapsedRealtimeNanos() - deadline + 3_000_000_000L) / 1_000_000
+                val elapsedMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000
                 android.util.Log.i("First1Timing", "locate_ms=" + elapsedMs)
             }
             try { manager.removeUpdates(this) } catch (_: RuntimeException) {}
