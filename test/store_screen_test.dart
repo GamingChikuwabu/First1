@@ -5,13 +5,13 @@ import 'dart:io';
 import 'package:first1/features/store/domain/catalog.dart';
 import 'package:first1/features/store/data/catalog_repository.dart';
 import 'package:first1/features/store/data/device_repository.dart';
-import 'package:first1/features/store/domain/store_matching.dart';
 import 'package:first1/features/store/domain/store_link.dart';
 import 'package:first1/features/store/data/store_cache_repository.dart';
 import 'package:first1/features/store/data/device_service.dart';
 import 'package:first1/main.dart';
 import 'package:first1/features/store/presentation/store_view_model.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart' show appFlavor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -49,8 +49,12 @@ class MemoryCatalog extends CatalogRepository {
   Future<Catalog> load() async => Catalog.parse(source);
 }
 
-typedef Reading = ({Fix? fix, String status});
-const good = (fix: (lat: 35.0, lon: 139.0, accuracy: 8.0), status: 'ok');
+typedef Reading = LocateResult;
+const good = (
+  fix: (lat: 35.0, lon: 139.0, accuracy: 8.0),
+  reason: null,
+  status: 'ok',
+);
 
 class FakeDevice extends DeviceRepository {
   String grant = 'fine';
@@ -108,6 +112,160 @@ void main() {
   StoreState current() => container.read(storeProvider);
   Future<void> flush() => Future<void>.delayed(Duration.zero);
 
+  test('debug diagnostics contain only anonymous fields and tolerate a broken sink', () async {
+    final original = debugPrint;
+    addTearDown(() => debugPrint = original);
+    final messages = <String>[];
+    debugPrint = (message, {wrapWidth}) {
+      if (message != null) messages.add(message);
+    };
+    await vm.refresh();
+    await vm.refresh();
+    cache.payload = 'secret';
+    device.next = Future.value((
+      fix: null,
+      status: 'secret',
+      reason: LocateFailureReason.invalidResponse,
+    ));
+    await vm.refresh();
+    if (appFlavor == 'development') {
+      expect(messages, contains('First1Debug gen=1 perm=fine service=on'));
+      expect(
+        messages,
+        contains('First1Debug gen=2 cache=hit outcome=cache_hit'),
+      );
+      expect(
+        messages,
+        contains('First1Debug gen=3 cache=invalid cache_invalid=corrupt'),
+      );
+      expect(
+        messages,
+        contains('First1Debug gen=3 reason=invalid_response outcome=failed'),
+      );
+      for (final message in messages) {
+        expect(
+          message,
+          matches(
+            RegExp(
+              r'^First1Debug gen=[1-3]( (phase=(loading|detail|unavailable)|perm=fine|service=on|cache=(miss|hit|invalid)|cache_invalid=corrupt|candidates=[0-9]+|outcome=(auto_detail|cache_hit|failed)|reason=invalid_response))+$',
+            ),
+          ),
+        );
+      }
+    } else {
+      expect(messages, isEmpty);
+    }
+    debugPrint = (message, {wrapWidth}) => throw StateError('secret');
+    await vm.refresh();
+    expect(
+      current().locationFailureReason,
+      LocateFailureReason.invalidResponse,
+    );
+    vm.background();
+    expect(current(), const StoreState(Phase.loading));
+  });
+
+  for (final deleted in [true, false]) {
+    test(
+      'location failure while cache expires, deletion success=$deleted',
+      () async {
+        final raw = jsonDecode(repo.source);
+        raw['stores'].add({
+          ...raw['stores'][0] as Map,
+          'id': 'other',
+          'buildingId': 'other',
+          'lat': 36,
+        });
+        raw['stores'][0]['validUntil'] = '2026-12-29T00:00:01Z';
+        repo.source = jsonEncode(raw);
+        await vm.refresh();
+        expect(cache.payload, isNotNull);
+        final location = Completer<Reading>();
+        final deletion = Completer<Object?>();
+        device.next = location.future;
+        cache.delete = deletion.future;
+        final pending = vm.refresh();
+        await flush();
+        now = now.add(const Duration(seconds: 1));
+        location.complete((
+          fix: null,
+          status: 'timeout',
+          reason: LocateFailureReason.timeoutStale,
+        ));
+        await flush();
+        expect(cache.calls.last, 'deleteStoreCache');
+        expect(current(), const StoreState(Phase.loading));
+        deletion.complete(deleted ? 'deleted' : 'ioError');
+        await pending;
+        expect(
+          current(),
+          deleted
+              ? const StoreState(
+                  Phase.unavailable,
+                  locationFailureReason: LocateFailureReason.timeoutStale,
+                )
+              : const StoreState(Phase.saveFailed),
+        );
+        final retry = vm.refresh();
+        expect(current(), const StoreState(Phase.loading));
+        await retry;
+        vm.background();
+        expect(current().locationFailureReason, isNull);
+      },
+    );
+  }
+
+  for (final (reason, message) in [
+    (
+      LocateFailureReason.noProvider,
+      '利用可能な位置情報プロバイダ（GPS・ネットワーク）が見つかりません。端末の位置情報設定を確認して再試行してください',
+    ),
+    (
+      LocateFailureReason.providerDisabled,
+      '測位中に位置情報プロバイダが無効化されました。設定を確認して再試行してください',
+    ),
+    (
+      LocateFailureReason.providerError,
+      '位置情報の読み取り中にエラーが発生しました。時間をおいて再試行してください',
+    ),
+    (
+      LocateFailureReason.timeoutNoFix,
+      '3秒以内に現在地を受信できませんでした。窓際や屋外など電波の届きやすい場所で再試行してください',
+    ),
+    (
+      LocateFailureReason.timeoutInaccurate,
+      '取得した現在地の精度が不十分なため特定できませんでした。見通しの良い場所で再試行してください',
+    ),
+    (
+      LocateFailureReason.timeoutStale,
+      '新しい現在地を取得できませんでした（有効な時刻範囲外の位置情報のみ受信）。時間をおいて再試行してください',
+    ),
+    (LocateFailureReason.invalidResponse, '端末から正しい位置情報を受け取れませんでした。再試行してください'),
+  ]) {
+    testWidgets('unavailable advice for $reason', (tester) async {
+      device.next = Future.value((
+        fix: null,
+        status: reason.status,
+        reason: reason,
+      ));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(container: container, child: const MainApp()),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('現在地を取得できません'), findsOneWidget);
+      expect(find.text(message), findsOneWidget);
+      device.next = Future.value((
+        fix: null,
+        status: 'cancelled',
+        reason: null,
+      ));
+      await tester.tap(find.text('再試行'));
+      await tester.pumpAndSettle();
+      expect(current(), const StoreState(Phase.unavailable));
+      expect(find.text(message), findsNothing);
+    });
+  }
+
   test(
     'location starts before cache, no details until saved, hit never rewrites',
     () async {
@@ -155,6 +313,7 @@ void main() {
       cache.calls.clear();
       device.next = Future.value((
         fix: (lat: 35.001, lon: 139.0, accuracy: 8.0),
+        reason: null,
         status: 'ok',
       ));
       await vm.refresh();
@@ -166,6 +325,7 @@ void main() {
       expect(current().store?.id, 'b');
       device.next = Future.value((
         fix: (lat: 36.0, lon: 139.0, accuracy: 8.0),
+        reason: null,
         status: 'ok',
       ));
       await vm.refresh();
@@ -203,7 +363,9 @@ void main() {
         await vm.refresh();
         final data = jsonDecode(cache.payload!);
         if (change == 'flavor') {
-          data['flavor'] = 'development';
+          data['flavor'] = appFlavor == 'development'
+              ? 'production'
+              : 'development';
         } else {
           data['store']['dish'] = 'old';
         }
@@ -332,6 +494,7 @@ void main() {
     repo.source = jsonEncode(raw);
     device.next = Future.value((
       fix: (lat: 35.0, lon: 139.0, accuracy: 3.0),
+      reason: null,
       status: 'ok',
     ));
     await vm.refresh();
@@ -357,6 +520,27 @@ void main() {
     await pending;
     expect(container.read(storeProvider).phase, Phase.loading);
   });
+
+  test('only unavailable states carry a reason and distinguish each code', () {
+    expect(current(), const StoreState(Phase.loading));
+    for (final phase in Phase.values) {
+      final states = {
+        StoreState(phase),
+        for (final reason in LocateFailureReason.values)
+          StoreState(phase, locationFailureReason: reason),
+      };
+      expect(states, hasLength(phase == Phase.unavailable ? 8 : 1));
+    }
+  });
+
+  test(
+    'fine to coarse during location directs the user to app settings',
+    () async {
+      device.next = Future.value((fix: null, status: 'coarse', reason: null));
+      await vm.refresh();
+      expect(current(), const StoreState(Phase.appSettings));
+    },
+  );
 
   test('compare candidate lists by contents and include notices', () async {
     final store = (await repo.load()).byId.values.single;
@@ -414,7 +598,11 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     device.next = null;
     await vm.refresh();
-    delayed.complete((fix: null, status: 'timeout'));
+    delayed.complete((
+      fix: null,
+      reason: LocateFailureReason.timeoutNoFix,
+      status: 'timeout',
+    ));
     await old;
     expect(container.read(storeProvider).store?.id, 'demo-a');
   });
@@ -434,11 +622,16 @@ void main() {
       expect(container.read(storeProvider).phase, Phase.expired);
       now = DateTime.utc(2026, 12, 29);
       container.read(clockProvider).reset();
-      device.next = Future.value((fix: null, status: 'timeout'));
+      device.next = Future.value((
+        fix: null,
+        reason: LocateFailureReason.timeoutNoFix,
+        status: 'timeout',
+      ));
       await vm.refresh();
       expect(container.read(storeProvider).phase, Phase.unavailable);
       device.next = Future.value((
         fix: (lat: 0.0, lon: 0.0, accuracy: 5.0),
+        reason: null,
         status: 'ok',
       ));
       await vm.refresh();

@@ -6,7 +6,7 @@ import '../domain/store_cache.dart';
 import 'device_service.dart';
 
 /// 読み取り結果と物理削除が必要な破損を区別する。
-typedef CacheRead = ({StoreCache? cache, bool corrupt});
+typedef CacheRead = ({StoreCache? cache, CacheInvalid invalid});
 
 /// 端末の単一ファイルを検証し、確定した操作結果だけを返す。
 class StoreCacheRepository {
@@ -25,14 +25,19 @@ class StoreCacheRepository {
     try {
       final result = await _service.call('readStoreCache');
       if (result case {'status': 'empty', 'payload': null}) {
-        return (cache: null, corrupt: false);
+        return (cache: null, invalid: CacheInvalid.none);
       }
       if (result case {'status': 'ok', 'payload': final String payload}) {
-        return (cache: StoreCache.parse(payload, _flavor), corrupt: false);
+        return (
+          cache: StoreCache.parse(payload, _flavor),
+          invalid: CacheInvalid.none,
+        );
       }
-      return (cache: null, corrupt: true);
+      return (cache: null, invalid: CacheInvalid.corrupt);
+    } on CacheFormatException catch (error) {
+      return (cache: null, invalid: error.reason);
     } on FormatException {
-      return (cache: null, corrupt: true);
+      return (cache: null, invalid: CacheInvalid.corrupt);
     } finally {
       finishMeasurement('cache_read', timer);
     }

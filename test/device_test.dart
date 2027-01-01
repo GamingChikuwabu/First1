@@ -63,4 +63,85 @@ void main() {
     );
     expect((await device.locate(1)).status, 'unavailable');
   });
+  test(
+    'validates failure pairs and maps legacy and malformed replies',
+    () async {
+      Future<LocateResult> reply(Object? value) {
+        messenger.setMockMethodCallHandler(
+          DeviceService.channel,
+          (_) async => value,
+        );
+        return device.locate(1);
+      }
+
+      const invalid = (
+        fix: null,
+        status: 'unavailable',
+        reason: LocateFailureReason.invalidResponse,
+      );
+      for (final reason in LocateFailureReason.values) {
+        final status = reason.code.startsWith('timeout_')
+            ? 'timeout'
+            : 'unavailable';
+        expect(await reply({'status': status, 'reason': reason.code}), (
+          fix: null,
+          status: status,
+          reason: reason,
+        ));
+        expect(
+          await reply({
+            'status': status == 'timeout' ? 'unavailable' : 'timeout',
+            'reason': reason.code,
+          }),
+          invalid,
+        );
+      }
+      for (final status in ['denied', 'coarse', 'cancelled', 'off']) {
+        expect(await reply(status), (fix: null, status: status, reason: null));
+      }
+      expect(await reply('timeout'), (
+        fix: null,
+        status: 'timeout',
+        reason: LocateFailureReason.timeoutNoFix,
+      ));
+      const valid = {
+        'lat': 35.0,
+        'lon': 139.0,
+        'accuracyM': 1.0,
+        'elapsedRealtimeNanos': 1,
+      };
+      for (final value in <Object?>[
+        'unavailable',
+        'unknown',
+        null,
+        1,
+        {'status': 'timeout'},
+        {'reason': 'no_provider'},
+        {'status': 'timeout', 'reason': 'unknown'},
+        {...valid, 'status': 'timeout'},
+        {...valid, 'lat': 91.0},
+        {...valid, 'lon': -181.0},
+        {...valid, 'accuracyM': 0.0},
+        {...valid, 'accuracyM': 20.1},
+        {...valid, 'elapsedRealtimeNanos': 1.0},
+        for (final key in ['lat', 'lon', 'accuracyM'])
+          for (final n in [
+            double.nan,
+            double.infinity,
+            double.negativeInfinity,
+            1,
+          ])
+            {...valid, key: n},
+      ]) {
+        expect(await reply(value), invalid);
+      }
+      messenger.setMockMethodCallHandler(
+        DeviceService.channel,
+        (_) async => throw PlatformException(code: 'secret'),
+      );
+      expect(await device.locate(1), invalid);
+      messenger.setMockMethodCallHandler(DeviceService.channel, null);
+      expect(await device.locate(1), invalid);
+    },
+  );
 }
