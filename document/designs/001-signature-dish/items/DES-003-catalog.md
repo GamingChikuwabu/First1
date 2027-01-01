@@ -11,7 +11,7 @@ req_ids:
   - "[[NFR-004-external-data-terms]]"
   - "[[NFR-005-location-privacy]]"
 status: draft
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 ## 概要・目的
@@ -42,7 +42,7 @@ updated: 2026-12-31
 - `android/app/build.gradle.kts` の既存 `flavorDimensions += "distribution"` に 3 フレーバーを定義し、責務と識別設定を分離する。表示名は各フレーバーの `manifestPlaceholders["appName"]` と `AndroidManifest.xml` の `android:label="${appName}"` で切り替え、端末ランチャー上で誤認を防ぐ（採用根拠: 本リポジトリの AGP 9.3.1 では `buildFeatures.resValues` がデフォルト `false` であり `resValue` 方式は明示有効化漏れによる AAPT2 リンク失敗リスクと生成リソース増加を伴うため、`buildFeatures.resValues` 不要で既存 `AndroidManifest.xml` の `${applicationName}` と同じ仕組みの `manifestPlaceholders` を採用する）。
   - `production`（本番配布）: `applicationId = "com.example.first1"`（サフィックスなし）、表示名 `first1`、同梱台帳は `assets/catalog.json` のみ、キャッシュ `flavor = "production"`、計測ログなし、全ビルド種別（`debug` / `profile` / `release`、ストア配布は `release`）。
   - `acceptance`（受入性能試験）: `applicationIdSuffix = ".acceptance"`、表示名 `first1 (Acceptance)`、同梱台帳は本番と同一の `assets/catalog.json` のみ、キャッシュ `flavor = "acceptance"`、受入計測ログあり（`appFlavor == 'acceptance'` / `BuildConfig.FLAVOR == "acceptance"`、詳細は [[DES-005-acceptance]]）、全ビルド種別（受入試験は実機 `release` AOT）。
-  - `development`（開発・動作確認専用）: `applicationIdSuffix = ".development"`（本番・受入と同一端末へ並列インストール可能）、表示名 `first1 (Dev)`、同梱台帳は `assets/development/catalog.json` のみ、キャッシュ `flavor = "development"`、計測ログなし、`debug` / `profile` のみ許可し `developmentRelease` バリアントは AGP `androidComponents.beforeVariants`（`withFlavor("distribution" to "development").withBuildType("release")`）で `enable = false` として無効化する。
+  - `development`（開発・動作確認専用）: `applicationIdSuffix = ".development"`（本番・受入と同一端末へ並列インストール可能）、表示名 `first1 (Dev)`、同梱台帳は `assets/development/catalog.json` のみ、キャッシュ `flavor = "development"`、受入計測ログ（`First1Timing`）なし、匿名診断ログ（`First1Debug`）は `developmentDebug` のみ有効（`developmentProfile` は非出力）、`debug` / `profile` のみ許可し `developmentRelease` バリアントは AGP `androidComponents.beforeVariants`（`withFlavor("distribution" to "development").withBuildType("release")`）で `enable = false` として無効化する。
 - **キャッシュのフレーバー間隔離:** 3 フレーバーは異なる `applicationId` を持つため Android OS が `/data/data/<applicationId>/no_backup/store_cache/` を物理隔離し、さらに `current.json` 内の `flavor` フィールドと実行時 `appFlavor`（未指定は `"production"`）を照合して不一致時は即時削除する二層隔離を行う。これにより `development` のダミー店舗キャッシュが `production` / `acceptance` 側へ混入・再利用される経路を構造的に遮断する。
 - 同梱分離方式として **Flutter 標準の `pubspec.yaml` flavor 条件付きアセット登録**を採用する。`flutter.default-flavor: production` を維持したまま、`flutter.assets` に `path: assets/catalog.json`（`flavors: [production, acceptance]`）と `path: assets/development/catalog.json`（`flavors: [development]`）を排他登録する。`private/catalog/` および `test/fixtures/` は登録しない。Flutter のアセットバンドル生成処理（`matchesFlavor`）により、`production`・`acceptance` ビルドおよびフレーバー未指定（`null`）時は `assets/development/catalog.json` が `flutter_assets/` へ物理コピーされず `AssetManifest.bin` にも収録されない。
 - アプリ側の読み込み分離は `lib/features/store/data/catalog_asset_service.dart` が Flutter 標準のコンパイル時定数 `appFlavor`（`package:flutter/services.dart`）を参照して行う。`appFlavor == 'development'` の場合のみ `'assets/development/catalog.json'` を読み込み、それ以外（`'production'` / `'acceptance'` / `null`）は常に `'assets/catalog.json'` を `rootBundle.loadString(..., cache: false)` で読み込むフェイルクローズ設計とする。単体テストからパス解決を検証できるよう、`CatalogAssetService` にはフレーバーを差し替え可能な解決ロジックを持たせる。`CatalogRepository`・`Catalog.parse`・`CatalogClock`・`StoreCacheRepository`・`matchStores`・`StoreViewModel`・`StoreScreen` は本番と完全同一経路を通る。
@@ -66,6 +66,7 @@ updated: 2026-12-31
 - エミュレータ確認手順: `flutter run --flavor development` でインストール・起動し、精確な位置権限を許可した上で Android Emulator の Extended Controls（Location）または `adb emu geo fix 139.0 35.0`（引数順は経度→緯度）で基準座標を送信する。`GPS_PROVIDER` 経由で精度 `0 < accuracyM <= 20m`・鮮度 0〜5 秒の fix が渡ると、`d + accuracyM <= 30m` により初回はキャッシュ保存完了後に `開発用ダミー・一番食堂` と `開発用ダミー・看板定食` が自動確定表示され、同一座標での再起動ではキャッシュヒット経路で表示される。
 - 実機確認手順: Android 開発者向けオプションの「仮の現在地情報アプリを選択」から模擬位置アプリを指定し、基準座標（緯度 `35.0`, 経度 `139.0`、水平精度 `0 超 20m 以下`、`GPS_PROVIDER` / `NETWORK_PROVIDER`、鮮度 0〜5 秒。`accuracy = 0` や `fused` のみ出力する設定は [[DES-001-location]] の適合条件により棄却されるため避ける）を送信した状態でアプリを起動または「現在地で再確認」を実行する。
 - 範囲外削除の確認（任意）: 基準座標から十分離れた位置（例: 緯度 `35.001`, 経度 `139.0`、約 111m 離隔）を模擬位置として送信し、詳細画面の「現在地で再確認」またはアプリ再起動を実行すると、`development` フレーバーのローカルキャッシュが削除され候補 0 件案内（「該当する店舗がありません」）へ遷移することを確認できる。
+- 匿名診断ログの確認（`developmentDebug` のみ）: `flutter run --flavor development`（Debug ビルド）実行時に `First1Debug` タグ／プレフィックスでフェーズ遷移・`gen`・`perm`・`service`・`providers`・`fix_src`・`fix_provider`・`fix_result`・`acc_bucket`・`age_bucket`・`reason`・`elapsed_ms`・`cache`・`cache_invalid`・`candidates`・`outcome` が確認でき、`developmentProfile` では 0 行となる（許可・禁止フィールドの正本は [[DB-001-catalog-schema]]、ガード条件は [[API-001-device-channel]] を参照）。
 
 ```mermaid
 flowchart LR
@@ -90,4 +91,5 @@ flowchart LR
 - [ ] `production` / `acceptance` のリリース APK（1 件以上存在することを前提検証）・AAB に対し、`assets/catalog.json` のバイト一致、`assets/development/`・`private/catalog/`・`test/fixtures/` の 0 件混入、および `flutter_assets/assets/` 配下が `assets/catalog.json` のみであることをビルド後検査およびアーカイブ一覧（`unzip -l` / `jar tf`）で確認する。
 - [ ] `developmentRelease` バリアントが無効化されてビルドできないこと、および `developmentDebug` / `developmentProfile` 実行時に `verifyDevelopmentCatalog` が動作し 365 日超過や失効を拒否することを確認する。
 - [ ] `CatalogAssetService` が `development` のみ `assets/development/catalog.json`、それ以外（`production` / `acceptance` / `null`）は `assets/catalog.json` を選択すること、およびローカルキャッシュの `flavor` 不一致時に即時削除されることを単体テストで検証する。
+- [ ] `developmentDebug` で `First1Debug` 匿名診断ログが出力され禁止項目が 0 件であること、および `developmentProfile`・`production`・`acceptance` で `First1Debug` が 0 行であることを確認する。
 - [ ] `development` フレーバーをエミュレータまたは実機で起動し、模擬位置 `(35.0, 139.0)`（水平精度 `0 超 20m 以下`、`GPS_PROVIDER` / `NETWORK_PROVIDER`、鮮度 0〜5 秒）で初回キャッシュ作成・再起動ヒット・範囲外 `(35.001, 139.0)` でのキャッシュ削除を確認する。
