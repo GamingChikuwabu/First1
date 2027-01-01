@@ -2,6 +2,35 @@ import 'dart:convert';
 
 import 'catalog.dart';
 
+/// キャッシュを破棄する原因を個別データを含まないコードで表す。
+enum CacheInvalid {
+  schema,
+  flavor,
+  revision,
+  builtAt,
+  expired,
+  missingInCatalog,
+  mismatch,
+  corrupt,
+  none;
+
+  /// 診断用の固定コード。
+  String get code => switch (this) {
+    builtAt => 'built_at',
+    missingInCatalog => 'missing_in_catalog',
+    _ => name,
+  };
+}
+
+/// 構造を読み取れたキャッシュの版や配布先の不一致。
+class CacheFormatException extends FormatException {
+  /// 生データを保持せずに [reason] を伝える。
+  const CacheFormatException(this.reason);
+
+  /// 再利用できない理由。
+  final CacheInvalid reason;
+}
+
 /// 自動確定した単独店舗と、その出典となる配布台帳の版。
 class StoreCache {
   static const _flavors = {'production', 'acceptance', 'development'};
@@ -34,13 +63,14 @@ class StoreCache {
       'cacheSchemaVersion flavor catalogRevision catalogBuiltAt store',
     );
     final revision = m['catalogRevision'];
-    if (m['cacheSchemaVersion'] is! int ||
-        m['cacheSchemaVersion'] != 1 ||
-        !_flavors.contains(flavor) ||
-        m['flavor'] != flavor ||
-        revision is! int ||
-        revision < 1) {
-      invalid();
+    if (m['cacheSchemaVersion'] is! int || m['cacheSchemaVersion'] != 1) {
+      throw const CacheFormatException(CacheInvalid.schema);
+    }
+    if (!_flavors.contains(flavor) || m['flavor'] != flavor) {
+      throw const CacheFormatException(CacheInvalid.flavor);
+    }
+    if (revision is! int || revision < 1) {
+      throw const CacheFormatException(CacheInvalid.revision);
     }
     final built = utcSecond(m['catalogBuiltAt']);
     final store = Store.parse(m['store']);
@@ -49,17 +79,27 @@ class StoreCache {
   }
 
   /// 版と正規化済みの全項目が一致した有効な台帳行だけを返す。
-  Store? resolve(Catalog catalog, DateTime now) {
-    final row = catalog.byId[_store.id];
-    if (row == null ||
-        _revision != catalog.revision ||
-        _builtAt != catalog.builtAt ||
-        now.isBefore(_builtAt) ||
-        !now.isBefore(row.validUntil) ||
-        jsonEncode(row) != jsonEncode(_store)) {
-      return null;
+  Store? resolve(Catalog catalog, DateTime now) => check(catalog, now).store;
+
+  /// 再利用できる行または不一致の理由を返す。
+  ({Store? store, CacheInvalid invalid}) check(Catalog catalog, DateTime now) {
+    final invalid = _invalidation(catalog, now);
+    return (
+      store: invalid == CacheInvalid.none ? catalog.byId[_store.id] : null,
+      invalid: invalid,
+    );
+  }
+
+  CacheInvalid _invalidation(Catalog catalog, DateTime now) {
+    if (_revision != catalog.revision) return CacheInvalid.revision;
+    if (_builtAt != catalog.builtAt || now.isBefore(_builtAt)) {
+      return CacheInvalid.builtAt;
     }
-    return row;
+    final row = catalog.byId[_store.id];
+    if (row == null) return CacheInvalid.missingInCatalog;
+    if (!now.isBefore(row.validUntil)) return CacheInvalid.expired;
+    if (jsonEncode(row) != jsonEncode(_store)) return CacheInvalid.mismatch;
+    return CacheInvalid.none;
   }
 
   /// ネイティブ境界のサイズ上限を満たす JSON を作る。

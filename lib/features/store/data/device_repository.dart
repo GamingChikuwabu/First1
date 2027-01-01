@@ -1,6 +1,28 @@
 import '../domain/store_matching.dart';
 import 'device_service.dart';
 
+/// 端末の失敗コードと、それぞれに許される親ステータス。
+enum LocateFailureReason {
+  noProvider('no_provider'),
+  providerDisabled('provider_disabled'),
+  providerError('provider_error'),
+  timeoutNoFix('timeout_no_fix', 'timeout'),
+  timeoutInaccurate('timeout_inaccurate', 'timeout'),
+  timeoutStale('timeout_stale', 'timeout'),
+  invalidResponse('invalid_response');
+
+  const LocateFailureReason(this.code, [this.status = 'unavailable']);
+
+  /// チャネル上の匿名理由コード。
+  final String code;
+
+  /// 理由と組み合わせる失敗ステータス。
+  final String status;
+}
+
+/// 座標の取得結果と、失敗時の案内に必要な分類。
+typedef LocateResult = ({Fix? fix, String status, LocateFailureReason? reason});
+
 /// 端末の応答を検証し、利用可能な測位結果と操作の成否を提供する。
 class DeviceRepository {
   /// 検証対象の端末サービスを指定する。
@@ -38,26 +60,59 @@ class DeviceRepository {
   }
 
   /// [generation] で測位し、座標と精度の検証を通った結果だけを返す。
-  Future<({Fix? fix, String status})> locate(int generation) async {
-    final v = await _service.call('locate', {'generation': generation});
+  Future<LocateResult> locate(int generation) async {
+    const invalid = (
+      fix: null,
+      status: 'unavailable',
+      reason: LocateFailureReason.invalidResponse,
+    );
+    final Object? v;
+    try {
+      v = await _service.call('locate', {'generation': generation});
+    } on Exception {
+      return invalid;
+    }
     if (v is Map) {
+      if (v.containsKey('status') || v.containsKey('reason')) {
+        for (final reason in LocateFailureReason.values) {
+          if (v.length == 2 &&
+              v['status'] == reason.status &&
+              v['reason'] == reason.code) {
+            return (fix: null, status: reason.status, reason: reason);
+          }
+        }
+        return invalid;
+      }
       final lat = v['lat'], lon = v['lon'], a = v['accuracyM'];
       if (lat is double &&
+          lat.isFinite &&
           lat.abs() <= 90 &&
           lon is double &&
+          lon.isFinite &&
           lon.abs() <= 180 &&
           a is double &&
+          a.isFinite &&
           a > 0 &&
           a <= 20 &&
           v['elapsedRealtimeNanos'] is int) {
-        return (fix: (lat: lat, lon: lon, accuracy: a), status: 'ok');
+        return (
+          fix: (lat: lat, lon: lon, accuracy: a),
+          status: 'ok',
+          reason: null,
+        );
       }
     }
-    return (
-      fix: null,
-      status: {'denied', 'coarse', 'off', 'timeout', 'cancelled'}.contains(v)
-          ? v as String
-          : 'unavailable',
-    );
+    if (v == 'timeout') {
+      return (
+        fix: null,
+        status: 'timeout',
+        reason: LocateFailureReason.timeoutNoFix,
+      );
+    }
+    if (v is String &&
+        const {'denied', 'coarse', 'off', 'cancelled'}.contains(v)) {
+      return (fix: null, status: v, reason: null);
+    }
+    return invalid;
   }
 }

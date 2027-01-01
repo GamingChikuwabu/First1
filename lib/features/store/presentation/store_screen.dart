@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../data/device_repository.dart' show LocateFailureReason;
 import '../domain/store_link.dart';
 import 'store_view_model.dart';
 import '../../../core/utils/acceptance_timing.dart';
@@ -178,6 +179,7 @@ class _StoreStatusView extends ConsumerWidget {
         ],
         Phase.unavailable => [
           const _Heading('現在地を取得できません'),
+          const _LocationAdvice(),
           _ActionButton('再試行', vm.refresh),
         ],
         Phase.saveFailed => [
@@ -200,6 +202,41 @@ class _StoreStatusView extends ConsumerWidget {
         Phase.candidates || Phase.detail => const [],
       },
     );
+  }
+}
+
+class _LocationAdvice extends ConsumerWidget {
+  const _LocationAdvice();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final reason = ref.watch(
+      storeProvider.select((s) => s.locationFailureReason),
+    );
+    return switch (reason) {
+      null => const SizedBox.shrink(),
+      LocateFailureReason.noProvider => const Text(
+        '利用可能な位置情報プロバイダ（GPS・ネットワーク）が見つかりません。端末の位置情報設定を確認して再試行してください',
+      ),
+      LocateFailureReason.providerDisabled => const Text(
+        '測位中に位置情報プロバイダが無効化されました。設定を確認して再試行してください',
+      ),
+      LocateFailureReason.providerError => const Text(
+        '位置情報の読み取り中にエラーが発生しました。時間をおいて再試行してください',
+      ),
+      LocateFailureReason.timeoutNoFix => const Text(
+        '3秒以内に現在地を受信できませんでした。窓際や屋外など電波の届きやすい場所で再試行してください',
+      ),
+      LocateFailureReason.timeoutInaccurate => const Text(
+        '取得した現在地の精度が不十分なため特定できませんでした。見通しの良い場所で再試行してください',
+      ),
+      LocateFailureReason.timeoutStale => const Text(
+        '新しい現在地を取得できませんでした（有効な時刻範囲外の位置情報のみ受信）。時間をおいて再試行してください',
+      ),
+      LocateFailureReason.invalidResponse => const Text(
+        '端末から正しい位置情報を受け取れませんでした。再試行してください',
+      ),
+    };
   }
 }
 

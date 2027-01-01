@@ -39,6 +39,13 @@ class MainActivity : FlutterActivity() {
             } catch (_: Exception) {
                 fallback
             }
+            diagnostic {
+                val status = if (response is Map<*, *>) response["status"] else response
+                when (status) {
+                    "ok", "empty", "corrupt", "saved", "deleted", "invalid", "ioError" -> "cache=$status"
+                    else -> "cache=invalid"
+                }
+            }
             handler.post { if (attached) result.success(response) }
         }
     }
@@ -153,19 +160,25 @@ class MainActivity : FlutterActivity() {
 
     @Suppress("MissingPermission", "DEPRECATION")
     private inner class Attempt(val generation: Long, private val result: MethodChannel.Result) : LocationListener {
-        private val deadline = SystemClock.elapsedRealtimeNanos() + 3_000_000_000L
+        private val started = SystemClock.elapsedRealtimeNanos()
+        private val rejected = mutableSetOf<FixResult>()
+        private val deadline = started + 3_000_000_000L
         private lateinit var providers: List<String>
-        private val timeout = Runnable { checkState("timeout") }
+        private val timeout = Runnable { checkState(expired = true) }
 
         fun start() {
-            try {
-                if (permission() != "fine") { finish(if (permission()=="coarse") "coarse" else "denied"); return }
+            withLocationAccess(::permission, ::finish) {
                 if (!serviceEnabled()) { finish("off"); return }
                 providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
                     .filter { it in manager.allProviders && manager.isProviderEnabled(it) }
-                if (providers.isEmpty()) { finish("unavailable"); return }
-                val known = providers.map { manager.getLastKnownLocation(it) }
-                val best = known.filterNotNull().filter(::suitable).sortedWith(
+                diagnostic { "gen=$generation providers=${providers.joinToString("+").ifEmpty { "none" }}" }
+                if (providers.isEmpty()) { finish(Failure.NO_PROVIDER); return }
+                val known = providers.map { provider ->
+                    val fix = manager.getLastKnownLocation(provider)
+                    if (fix == null) diagnostic { "gen=$generation " + fixSummary(true, provider, null, null, null) }
+                    fix
+                }
+                val best = known.filterNotNull().filter { suitable(it, known = true) }.sortedWith(
                     compareByDescending<Location> { it.elapsedRealtimeNanos }.thenBy { it.accuracy }
                 ).firstOrNull()
                 if (!checkState()) return
@@ -177,37 +190,51 @@ class MainActivity : FlutterActivity() {
                     }
                     android.util.Log.i("First1Timing", "known-fix=" + category)
                 }
-                if (best != null) { onLocationChanged(best); return }
+                // プロバイダの再確認中にも既知位置の鮮度期限を越え得る。
+                if (best != null && SystemClock.elapsedRealtimeNanos() - best.elapsedRealtimeNanos <= 5_000_000_000L) {
+                    accept(best)
+                    return
+                }
+                if (best != null) rejected.add(FixResult.STALE)
                 providers.forEach { manager.requestLocationUpdates(it, 0L, 0f, this, Looper.getMainLooper()) }
                 handler.postDelayed(timeout, ((deadline-SystemClock.elapsedRealtimeNanos()+999999)/1000000).coerceAtLeast(0))
-            } catch (_: SecurityException) { finish("denied") }
-              catch (_: RuntimeException) { finish("unavailable") }
+            }
         }
 
-        private fun suitable(fix: Location): Boolean = fix.hasAccuracy() && fix.accuracy > 0f && fix.accuracy <= 20f &&
-            fix.latitude in -90.0..90.0 && fix.longitude in -180.0..180.0 &&
-            SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos in 0L..5_000_000_000L
+        private fun suitable(fix: Location, known: Boolean): Boolean {
+            val accuracy = if (fix.hasAccuracy()) fix.accuracy else null
+            val age = try {
+                Math.subtractExact(SystemClock.elapsedRealtimeNanos(), fix.elapsedRealtimeNanos)
+            } catch (_: ArithmeticException) { null }
+            val result = classify(fix.latitude, fix.longitude, accuracy, age)
+            if (result != FixResult.ACCEPTED) rejected.add(result)
+            diagnostic { "gen=$generation " + fixSummary(known, fix.provider, result, accuracy, age) }
+            return result == FixResult.ACCEPTED
+        }
 
-        private fun checkState(fallback: String? = null): Boolean {
+        private fun checkState(expired: Boolean = false, disabled: Boolean = false): Boolean {
             if (active !== this) return false
-            val failure = try {
+            withLocationAccess(::permission, ::finish) {
                 when {
-                    permission() != "fine" -> "denied"
-                    providers.any { !manager.isProviderEnabled(it) } -> "unavailable"
-                    SystemClock.elapsedRealtimeNanos() >= deadline -> "timeout"
-                    else -> fallback
+                    disabled || providers.any { !manager.isProviderEnabled(it) } -> finish(Failure.PROVIDER_DISABLED)
+                    expired || SystemClock.elapsedRealtimeNanos() >= deadline -> finish(timeoutReason(rejected))
                 }
-            } catch (_: SecurityException) { "denied" }
-              catch (_: RuntimeException) { "unavailable" }
-            if (failure != null) finish(failure)
-            return failure == null
+            }
+            return active === this
+        }
+
+        private fun accept(fix: Location) {
+            finish(mapOf("lat" to fix.latitude, "lon" to fix.longitude,
+                "accuracyM" to fix.accuracy.toDouble(), "elapsedRealtimeNanos" to fix.elapsedRealtimeNanos))
         }
 
         override fun onLocationChanged(fix: Location) {
-            if (checkState() && suitable(fix)) finish(mapOf("lat" to fix.latitude, "lon" to fix.longitude,
-                "accuracyM" to fix.accuracy.toDouble(), "elapsedRealtimeNanos" to fix.elapsedRealtimeNanos))
+            if (checkState() && suitable(fix, known = false)) accept(fix)
         }
-        override fun onProviderDisabled(provider: String) { if (provider in providers) finish("unavailable") }
+
+        override fun onProviderDisabled(provider: String) {
+            if (provider in providers) checkState(disabled = true)
+        }
         override fun onProviderEnabled(provider: String) {}
         @Deprecated("Deprecated in Android") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
 
@@ -220,7 +247,15 @@ class MainActivity : FlutterActivity() {
                 android.util.Log.i("First1Timing", "locate_ms=" + elapsedMs)
             }
             try { manager.removeUpdates(this) } catch (_: RuntimeException) {}
-            if (attached) result.success(value)
+            diagnostic {
+                val reason = when (value) {
+                    is Failure -> " reason=${value.name.lowercase()}"
+                    "cancelled", "coarse", "denied", "off" -> " reason=$value"
+                    else -> ""
+                }
+                "gen=$generation elapsed_ms=${(SystemClock.elapsedRealtimeNanos() - started) / 1_000_000}$reason"
+            }
+            if (attached) result.success(if (value is Failure) value.response() else value)
         }
     }
 }
