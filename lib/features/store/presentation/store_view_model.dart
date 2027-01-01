@@ -1,7 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show listEquals, debugPrint, kDebugMode;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/services.dart' show appFlavor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -13,6 +12,17 @@ import '../domain/catalog.dart';
 import '../domain/store_cache.dart';
 import '../domain/store_matching.dart';
 import '../domain/store_link.dart';
+import 'store_state.dart';
+
+export 'store_state.dart';
+
+typedef _ExternalStore = ({String id, int revision});
+
+typedef _LocationPlan = ({
+  Phase? guidance,
+  _ExternalStore? saved,
+  Future<LocateResult>? pending,
+});
 
 void _debug(int generation, String Function() fields) {
   if (!(kDebugMode && appFlavor == 'development') || generation <= 0) return;
@@ -40,88 +50,13 @@ final storeProvider = NotifierProvider<StoreViewModel, StoreState>(
   StoreViewModel.new,
 );
 
-/// 店舗画面で表示する案内または検索結果の種類。
-enum Phase {
-  loading,
-  denied,
-  appSettings,
-  off,
-  unavailable,
-  saveFailed,
-  empty,
-  corrupt,
-  expired,
-  clock,
-  candidates,
-  detail,
-}
-
-/// 画面に補足表示する端末操作の失敗理由。
-enum StoreNotice { noHandler, blocked, invalidLink, openSettingsManually }
-
-/// 店舗画面の一時点の表示内容。
-class StoreState {
-  /// 現在の表示段階。
-  final Phase phase;
-
-  /// 選択画面の表示順に並べた店舗。
-  final List<Store> candidates;
-
-  /// 詳細を表示している店舗。
-  final Store? store;
-
-  /// 外部アプリから復帰して選択を復元したか。
-  final bool restored;
-
-  /// 操作に失敗したときの補足案内。
-  final StoreNotice? notice;
-
-  /// 測位不能のときだけ表示する補足理由。
-  final LocateFailureReason? locationFailureReason;
-
-  /// [phase] とその段階で必要な情報をまとめる。
-  const StoreState(
-    this.phase, {
-    this.candidates = const [],
-    this.store,
-    this.restored = false,
-    this.notice,
-    LocateFailureReason? locationFailureReason,
-  }) : locationFailureReason = phase == Phase.unavailable
-           ? locationFailureReason
-           : null;
-
-  /// 表示中の店舗と候補の並びを含めて比較する。
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is StoreState &&
-          phase == other.phase &&
-          store == other.store &&
-          restored == other.restored &&
-          notice == other.notice &&
-          locationFailureReason == other.locationFailureReason &&
-          listEquals(candidates, other.candidates);
-
-  /// 候補の順序を含む画面状態のハッシュ値。
-  @override
-  int get hashCode => Object.hash(
-    phase,
-    store,
-    restored,
-    notice,
-    locationFailureReason,
-    Object.hashAll(candidates),
-  );
-}
-
 /// 測位と台帳の有効性を管理し、店舗画面の状態を決定する。
 class StoreViewModel extends Notifier<StoreState> {
   late DeviceRepository _device;
   int _generation = 0;
   Catalog? _catalog;
   Fix? _fix;
-  ({String id, int revision})? _external;
+  _ExternalStore? _external;
   Timer? _expiry;
   bool _away = false, _linkPending = false;
 
@@ -130,21 +65,23 @@ class StoreViewModel extends Notifier<StoreState> {
   StoreState build() {
     final device = ref.watch(deviceProvider);
     _device = device;
+
     if (kDebugMode && appFlavor == 'development') {
       listenSelf((previous, next) {
-        if (previous?.phase != next.phase) {
-          _debug(_generation, () => 'phase=${next.phase.name}');
-          if (const {
-            Phase.saveFailed,
-            Phase.clock,
-            Phase.expired,
-            Phase.corrupt,
-          }.contains(next.phase)) {
-            _debug(_generation, () => 'outcome=failed');
-          }
+        if (previous?.phase == next.phase) return;
+
+        _debug(_generation, () => 'phase=${next.phase.name}');
+        if (const {
+          Phase.saveFailed,
+          Phase.clock,
+          Phase.expired,
+          Phase.corrupt,
+        }.contains(next.phase)) {
+          _debug(_generation, () => 'outcome=failed');
         }
       });
     }
+
     ref.onDispose(() {
       _expiry?.cancel();
       unawaited(device.cancel(_generation++));
@@ -169,15 +106,49 @@ class StoreViewModel extends Notifier<StoreState> {
     }
   }
 
+  bool _isStale(int generation) => !ref.mounted || generation != _generation;
+
   /// [request] で権限要求、[restore] で直前の店舗の復元を指定して再検索する。
   Future<void> refresh({bool request = false, bool restore = false}) async {
     final old = _generation++;
     final generation = _generation;
+    final saved = _resetSearch(restore: restore);
+
+    if (old > 0) await _device.cancel(old);
+    if (_isStale(generation)) return;
+
+    // 権限の回答を待つ間に台帳とキャッシュを並行して読み込む。
+    final loading = _load();
+    final reading = ref.read(cacheProvider).read();
+
+    final permissionTimer = startMeasurement();
+    final permission = await _device.permission(request: request);
+    if (_isStale(generation)) return;
+    finishMeasurement('permission', permissionTimer);
+
+    final enabled = permission == 'fine' && await _device.enabled();
+    if (_isStale(generation)) return;
+
+    final guidance = _guidance(generation, permission, enabled);
+    final pending = enabled && saved == null
+        ? _device.locate(generation)
+        : null;
+
+    return _checkCatalogAndCache(
+      generation,
+      loading: loading,
+      reading: reading,
+      plan: (guidance: guidance, saved: saved, pending: pending),
+    );
+  }
+
+  _ExternalStore? _resetSearch({required bool restore}) {
     if (kDebugMode &&
         appFlavor == 'development' &&
         state.phase == Phase.loading) {
-      _debug(generation, () => 'phase=loading');
+      _debug(_generation, () => 'phase=loading');
     }
+
     final saved = restore ? _external : null;
     _external = null;
     _linkPending = false;
@@ -185,16 +156,10 @@ class StoreViewModel extends Notifier<StoreState> {
     _fix = null;
     _catalog = null;
     state = const StoreState(Phase.loading);
-    if (old > 0) await _device.cancel(old);
-    if (!ref.mounted || generation != _generation) return;
-    final loading = _load();
-    final reading = ref.read(cacheProvider).read();
-    final permissionTimer = startMeasurement();
-    final permission = await _device.permission(request: request);
-    if (!ref.mounted || generation != _generation) return;
-    finishMeasurement('permission', permissionTimer);
-    final enabled = permission == 'fine' && await _device.enabled();
-    if (!ref.mounted || generation != _generation) return;
+    return saved;
+  }
+
+  Phase? _guidance(int generation, String permission, bool enabled) {
     _debug(
       generation,
       () => switch (permission) {
@@ -204,50 +169,73 @@ class StoreViewModel extends Notifier<StoreState> {
         _ => 'perm=denied',
       },
     );
-    final guidance = switch (permission) {
+
+    return switch (permission) {
       'fine' => enabled ? null : Phase.off,
       'denied' => Phase.denied,
       _ => Phase.appSettings,
     };
-    final pending = enabled && saved == null
-        ? _device.locate(generation)
-        : null;
+  }
+
+  Future<void> _checkCatalogAndCache(
+    int generation, {
+    required Future<Catalog?> loading,
+    required Future<CacheRead> reading,
+    required _LocationPlan plan,
+  }) async {
     final catalog = await loading;
-    if (!ref.mounted || generation != _generation) return;
+    if (_isStale(generation)) return;
+
+    final pending = plan.pending;
     _catalog = catalog;
     final initialFailure = _assess().failure;
     if (initialFailure != null && pending != null) {
       unawaited(_device.cancel(generation));
     }
+
+    // 読み取り中に掲載期限を過ぎる場合があるため、最初の失敗を保持して再判定する。
     final read = await reading;
-    if (!ref.mounted || generation != _generation) return;
+    if (_isStale(generation)) return;
+
     final check = _assess();
     final failure = initialFailure ?? check.failure;
     if (failure != null) {
       if (initialFailure == null && pending != null) {
         unawaited(_device.cancel(generation));
       }
-      return _invalidate(guidance ?? failure);
+      return _invalidate(plan.guidance ?? failure);
     }
+
     final resolved = read.cache?.check(catalog!, check.now!);
-    final cached = resolved?.store;
     final invalid = resolved?.invalid ?? read.invalid;
     if (invalid != CacheInvalid.none) {
       _debug(generation, () => 'cache=invalid cache_invalid=${invalid.code}');
       final deleted = await ref.read(cacheProvider).delete();
-      if (!ref.mounted || generation != _generation) return;
+      if (_isStale(generation)) return;
       if (!deleted) {
         if (pending != null) unawaited(_device.cancel(generation));
         state = const StoreState(Phase.saveFailed);
         return;
       }
     }
+
+    return _restoreOrLocate(generation, catalog!, resolved?.store, plan);
+  }
+
+  Future<void> _restoreOrLocate(
+    int generation,
+    Catalog catalog,
+    Store? cached,
+    _LocationPlan plan,
+  ) async {
+    final (:guidance, :saved, :pending) = plan;
     if (guidance != null) {
       _debug(generation, () => 'cache=skipped outcome=failed');
       state = StoreState(guidance);
       return;
     }
-    if (saved != null && saved.revision == catalog!.revision) {
+
+    if (saved != null && saved.revision == catalog.revision) {
       final row = catalog.byId[saved.id];
       final restored = _assess();
       if (restored.failure != null) return _invalidate(restored.failure);
@@ -259,41 +247,55 @@ class StoreViewModel extends Notifier<StoreState> {
         return;
       }
     }
+
     final result = await (pending ?? _device.locate(generation));
-    if (!ref.mounted || generation != _generation) return;
+    if (_isStale(generation)) return;
+
     final current = _assess();
     if (current.failure != null) return _invalidate(current.failure);
+
     final fix = result.fix;
     if (fix == null) {
-      _debug(generation, () {
-        final reason =
-            result.reason?.code ??
-            switch (result.status) {
-              'coarse' || 'denied' || 'off' || 'cancelled' => result.status,
-              _ => 'invalid_response',
-            };
-        return 'reason=$reason outcome=failed';
-      });
-      final phase = switch (result.status) {
-        'denied' => Phase.denied,
-        'coarse' => Phase.appSettings,
-        'off' => Phase.off,
-        _ => Phase.unavailable,
-      };
-      if (cached != null && !current.now!.isBefore(cached.validUntil)) {
-        _debug(generation, () => 'cache=invalid cache_invalid=expired');
-        return _invalidate(phase, reason: result.reason);
-      }
-      state = StoreState(phase, locationFailureReason: result.reason);
-      return;
+      return _locationFailed(generation, result, cached, current.now!);
     }
+
     _fix = fix;
-    return _identify(generation, catalog!, fix, current.now!, cached);
+    return _identify(generation, catalog, fix, current.now!, cached);
+  }
+
+  Future<void> _locationFailed(
+    int generation,
+    LocateResult result,
+    Store? cached,
+    DateTime now,
+  ) async {
+    _debug(generation, () {
+      final reason =
+          result.reason?.code ??
+          switch (result.status) {
+            'coarse' || 'denied' || 'off' || 'cancelled' => result.status,
+            _ => 'invalid_response',
+          };
+      return 'reason=$reason outcome=failed';
+    });
+
+    final phase = switch (result.status) {
+      'denied' => Phase.denied,
+      'coarse' => Phase.appSettings,
+      'off' => Phase.off,
+      _ => Phase.unavailable,
+    };
+    if (cached != null && !now.isBefore(cached.validUntil)) {
+      _debug(generation, () => 'cache=invalid cache_invalid=expired');
+      return _invalidate(phase, reason: result.reason);
+    }
+    state = StoreState(phase, locationFailureReason: result.reason);
   }
 
   ({DateTime? now, Phase? failure}) _assess() {
     final catalog = _catalog;
     if (catalog == null) return (now: null, failure: Phase.corrupt);
+
     final now = ref.read(clockProvider).evaluate(catalog);
     if (now == null) return (now: null, failure: Phase.clock);
     if (!catalog.byId.values.any((s) => now.isBefore(s.validUntil))) {
@@ -322,22 +324,44 @@ class StoreViewModel extends Notifier<StoreState> {
       _schedule(now);
       return;
     }
-    var match = matchStores(catalog, fix, now);
+
+    final match = matchStores(catalog, fix, now);
     finishMeasurement('match', timer);
+
+    return _applyMatch(
+      generation,
+      catalog,
+      fix,
+      now,
+      match,
+      clearCache: cached != null,
+    );
+  }
+
+  Future<void> _applyMatch(
+    int generation,
+    Catalog catalog,
+    Fix fix,
+    DateTime now,
+    StoreMatch match, {
+    required bool clearCache,
+  }) async {
     final cache = ref.read(cacheProvider);
-    if (cached != null) {
+    if (clearCache) {
       final deleted = await cache.delete();
-      if (!ref.mounted || generation != _generation) return;
+      if (_isStale(generation)) return;
       if (!deleted) {
         state = const StoreState(Phase.saveFailed);
         return;
       }
+
       // 削除待ちに候補の期限が変わり得るため、再判定してから保存する。
       final current = _assess();
       if (current.failure != null) {
         state = StoreState(current.failure!);
         return;
       }
+
       if (match.candidates.any(
         (row) => !current.now!.isBefore(row.validUntil),
       )) {
@@ -345,25 +369,43 @@ class StoreViewModel extends Notifier<StoreState> {
       }
       now = current.now!;
     }
+
     final store = match.automatic;
     if (store == null) {
       _showCandidates(match.candidates, now);
       return;
     }
+
+    return _saveAutomatic(
+      generation,
+      cache,
+      catalog,
+      store,
+      match.candidates.length,
+    );
+  }
+
+  Future<void> _saveAutomatic(
+    int generation,
+    StoreCacheRepository cache,
+    Catalog catalog,
+    Store store,
+    int candidateCount,
+  ) async {
     final written = await cache.write(catalog, store);
-    if (!ref.mounted || generation != _generation) return;
+    if (_isStale(generation)) return;
+
     if (!written) {
       state = const StoreState(Phase.saveFailed);
       return;
     }
+
     final current = _assess();
     if (current.failure != null || !current.now!.isBefore(store.validUntil)) {
       return _invalidate(current.failure);
     }
-    _debug(
-      generation,
-      () => 'candidates=${match.candidates.length} outcome=auto_detail',
-    );
+
+    _debug(generation, () => 'candidates=$candidateCount outcome=auto_detail');
     _showDetail(store);
     _schedule(current.now!);
   }
@@ -377,15 +419,17 @@ class StoreViewModel extends Notifier<StoreState> {
     _external = null;
     _fix = null;
     state = const StoreState(Phase.loading);
+
     final deleted = await ref.read(cacheProvider).delete();
-    if (!ref.mounted || generation != _generation) return;
+    if (_isStale(generation)) return;
+
     if (!deleted) {
       state = const StoreState(Phase.saveFailed);
-    } else if (failure != null) {
-      state = StoreState(failure, locationFailureReason: reason);
-    } else {
-      return refresh();
+      return;
     }
+
+    if (failure == null) return refresh();
+    state = StoreState(failure, locationFailureReason: reason);
   }
 
   void _showCandidates(List<Store> rows, DateTime now) {
@@ -409,10 +453,12 @@ class StoreViewModel extends Notifier<StoreState> {
       unawaited(_invalidate(check.failure));
       return;
     }
+
     if (old != null) {
       _schedule(now);
       return;
     }
+
     final match = matchStores(_catalog!, _fix!, now);
     if (match.automatic != null) {
       unawaited(refresh());
@@ -456,32 +502,37 @@ class StoreViewModel extends Notifier<StoreState> {
   /// 表示中の店舗に紐づく [type] のリンクを開く。
   Future<void> open(StoreLink type) async {
     if (_linkPending || state.phase != Phase.detail) return;
+
     _evaluate();
     final s = state.store;
     if (s == null) return;
+
     final url = type == StoreLink.post ? s.postUrl : s.mapUrl;
     if (url == null) return;
+
     _linkPending = true;
     _external = (id: s.id, revision: _catalog!.revision);
     final generation = _generation;
+
     final result = await _device.open(url);
-    if (!ref.mounted || generation != _generation) return;
+    if (_isStale(generation)) return;
     _linkPending = false;
-    if (result != 'opened') {
-      _external = null;
-      if (state.store?.id != s.id) return;
-      _evaluate();
-      if (state.store?.id != s.id) return;
-      _showDetail(
-        s,
-        restored: state.restored,
-        notice: switch (result) {
-          'noHandler' => StoreNotice.noHandler,
-          'blocked' => StoreNotice.blocked,
-          _ => StoreNotice.invalidLink,
-        },
-      );
-    }
+    if (result == 'opened') return;
+
+    _external = null;
+    if (state.store?.id != s.id) return;
+    _evaluate();
+    if (state.store?.id != s.id) return;
+
+    _showDetail(
+      s,
+      restored: state.restored,
+      notice: switch (result) {
+        'noHandler' => StoreNotice.noHandler,
+        'blocked' => StoreNotice.blocked,
+        _ => StoreNotice.invalidLink,
+      },
+    );
   }
 
   /// 測位を停止し、[detached] の場合は復元情報も破棄する。
@@ -493,6 +544,7 @@ class StoreViewModel extends Notifier<StoreState> {
       _external = null;
       ref.read(clockProvider).reset();
     }
+
     if (_away) return;
     _away = true;
     _expiry?.cancel();
@@ -504,10 +556,10 @@ class StoreViewModel extends Notifier<StoreState> {
 
   /// バックグラウンドからの復帰時に店舗を再確認する。
   void resume() {
-    if (_away) {
-      _away = false;
-      unawaited(refresh(restore: true));
-    }
+    if (!_away) return;
+
+    _away = false;
+    unawaited(refresh(restore: true));
   }
 
   /// 端末時計の基準を取り直して再検索する。
@@ -520,7 +572,7 @@ class StoreViewModel extends Notifier<StoreState> {
   Future<void> settings(String target) async {
     final generation = _generation;
     final opened = await _device.settings(target);
-    if (!ref.mounted || generation != _generation) return;
+    if (_isStale(generation)) return;
     if (!opened) {
       state = StoreState(state.phase, notice: StoreNotice.openSettingsManually);
     }
