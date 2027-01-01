@@ -13,7 +13,7 @@ req_ids:
   - "[[NFR-005-location-privacy]]"
 contract_ref: ""
 status: draft
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 ## 概要・対象リソース
@@ -24,7 +24,8 @@ Flutter（Dart）と Android ネイティブ（Kotlin）間の境界インター
   - `android/app/src/main/res/xml/backup_rules.xml`（API 26〜30 向け）: `<full-backup-content>` 内に `<exclude domain="root" path="."/>`・`<exclude domain="file" path="."/>`・`<exclude domain="database" path="."/>`・`<exclude domain="sharedpref" path="."/>`・`<exclude domain="external" path="."/>` の 5 要素を記載。
   - `android/app/src/main/res/xml/data_extraction_rules.xml`（API 31+ 向け）: `<data-extraction-rules>` 内の `<cloud-backup>` と `<device-transfer>` の双方に上記と同一の 5 要素（`root`・`file`・`database`・`sharedpref`・`external` に対する `path="."`）を明示記載。
 - **レート制限・タイムアウト・I/O Executor ライフサイクル:** 外部レート制限はなし。`locate` は測位開始から単調時計（`SystemClock.elapsedRealtimeNanos()`）で 3 秒経過時に `timeout` を返却する。ヒット時の起動内部予算は権限確認＋測位 180ms（並行開始する台帳読込 40ms・キャッシュ読込 10ms と重複実行、全体クリティカルパス 500ms、詳細は [[DES-005-acceptance]]）。キャッシュ I/O 3 メソッドは UI スレッドを阻害しないよう Kotlin 側の単一スレッド専用 I/O Executor（`Executors.newSingleThreadExecutor()`）で直列実行し、結果のみメインスレッドへ返却する。Executor はプロセス／Application 単位で共有するか、`MainActivity.onDestroy()` / `cleanUpFlutterEngine()` では `shutdown()` のみを呼んで進行中の原子的書込（`FileChannel.force` / `Files.move`）を中断する `shutdownNow()` は呼び出さない。また FlutterEngine デタッチ後（`cleanUpFlutterEngine` 後・Activity 破棄後）はチャネル応答フラグでガードし、`MethodChannel.Result` へのデタッチ後送信や二重送信による例外を安全に抑止する。
-- **冪等性・リトライ・プライバシー:** `locate` および `cancel` は単調増加の整数 `generation` を引数に取り、新規呼出・再試行前に旧世代を `cancel` する。`cancel` と `deleteStoreCache` は冪等（対象が存在しない場合も正常終了）とし、Kotlin 側は測位の全終了経路で `removeUpdates` とタイマー解除を行う。Dart 側も現在世代と一致しない遅延応答を破棄する。座標・店舗 ID・選択値・URL・キャッシュ JSON 本文は例外メッセージを含めログ（`logcat`）へ一切出力しない。また、アプリ起動時に既存の `FlutterSharedPreferences` 内 `maxSeenUtc` / `flutter.maxSeenUtc` キーを破棄する。
+- **冪等性・リトライ・プライバシー・診断ログ分離:** `locate` および `cancel` は単調増加の整数 `generation` を引数に取り、新規呼出・再試行前に旧世代を `cancel` する。`cancel` と `deleteStoreCache` は冪等（対象が存在しない場合も正常終了）とし、Kotlin 側は測位の全終了経路で `removeUpdates` とタイマー解除を行う。Dart 側も現在世代と一致しない遅延応答を破棄する。座標・生 `accuracyM`・生 `elapsedRealtimeNanos`・店舗 ID・建物 ID・店名・料理名・階・選択値・URL・帰属文・キャッシュ／台帳 JSON 本文・例外生文・実壁時計時刻・移動履歴・識別子（全項目は [[DB-001-catalog-schema]] の禁止項目一覧に従う）はログ（`logcat`）へ一切出力しない。アプリ起動時に既存の `FlutterSharedPreferences` 内 `maxSeenUtc` / `flutter.maxSeenUtc` キーを破棄する。
+  - **匿名診断ログ（`First1Debug`）の有効化ガードとタグ分離:** 受入計測ログ `First1Timing`（`acceptance` 専用）とは別タグ `First1Debug` を使用し、`developmentDebug` ビルドのみ出力する（Kotlin: `BuildConfig.DEBUG && BuildConfig.BUILD_TYPE == "debug" && BuildConfig.FLAVOR == "development"` で `android.util.Log.d("First1Debug", ...)` ※ Flutter Gradle Plugin が `profile` buildType を `initWith(debugBuildType)` で作成し `isDebuggable = true` を継承するため、`BuildConfig.DEBUG` 単独では `developmentProfile` を除外できない。Dart: `kDebugMode && appFlavor == 'development'` で `debugPrint('First1Debug ...')`）。`production`（`productionDebug` / `productionRelease`）・`acceptance`（`acceptanceDebug` / `acceptanceRelease`）・`developmentProfile` では一切出力せず、ガード偽時はメッセージ文字列生成・フォーマットを行わない（遅延フォーマット／早期 return）。またログ出力処理内の例外は捕捉し、測位・キャッシュ・UI 遷移や 500ms 計測に影響を与えない。許可フィールド・禁止フィールドの正本は [[DB-001-catalog-schema]] に従う。
 
 ## エンドポイント / インターフェース一覧
 | Method / IF | Path / 名称 | 概要 | 認証 |
@@ -129,16 +130,49 @@ true
 {"lat": 35.0, "lon": 139.0, "accuracyM": 8.5, "elapsedRealtimeNanos": 123456789012345}
 ```
 - **異常系・エラー仕様:**
-  - 失敗時は以下の文字列ステータスコードを返却し、成功・失敗・取消の全経路で `LocationManager.removeUpdates` とタイマー解除を完了する。
+  - 失敗時は以下のステータスコードおよび詳細理由コード（`reason`）を返却し、成功・失敗・取消の全経路で `LocationManager.removeUpdates` とタイマー解除を完了する。
+  - **返却形式（後方互換維持）:**
+    - 権限・サービス・取消系は既存どおり単純文字列（`"denied"` / `"coarse"` / `"off"` / `"cancelled"`）を返却する。
+    - 測位不能・タイムアウト系（`timeout` / `unavailable`）は詳細理由付きマップ `{ "status": "timeout" | "unavailable", "reason": "<reason_code>" }` を返却する。
+
+```json
+{"status": "timeout", "reason": "timeout_inaccurate"}
+```
+
+  - **Dart 側の互換フォールバック規則:** `DeviceRepository.locate` はマップ応答を優先解釈し、`lat`・`lon`・`accuracyM` がすべて有限 `double` かつ規定範囲内で `elapsedRealtimeNanos` が `int` の場合のみ成功（`fix != null, status: "ok", reason: null`）とする。失敗マップは `status` と `reason` の親子ペア整合（`timeout` は `timeout_no_fix` / `timeout_inaccurate` / `timeout_stale` のみ、`unavailable` は `no_provider` / `provider_disabled` / `provider_error` / `invalid_response` のみ）を検証して返却し、**親子不一致・`reason` 欠落・未知値はすべて `status: "unavailable", reason: "invalid_response"` へフォールバック**する。単純文字列 `"denied"` / `"coarse"` / `"off"` / `"cancelled"` は `reason: null` として返す。後方互換として裸の文字列 `"timeout"` を受けた場合は `status: "timeout", reason: "timeout_no_fix"`、裸の文字列 `"unavailable"`・未定義値・`null`・型／範囲違反・チャネル例外（`PlatformException` / `MissingPluginException`）はすべて `status: "unavailable", reason: "invalid_response"` として扱う。
 
 | ステータスコード | 発生条件 | クライアント側の回復挙動 |
 | --- | --- | --- |
-| `denied` | 精確な位置権限の未許可・実行中の権限取消 | 権限要求またはアプリ設定へ案内 |
-| `coarse` | 概算位置のみ許可された状態 | アプリ設定（`target: "app"`）へ案内 |
-| `off` | 位置情報サービスが無効 | 位置設定（`target: "location"`）へ案内 |
-| `timeout` | 開始から単調時計 3 秒以内に適合 fix 未取得 | 測位不能表示と再試行ボタン提示 |
+| `denied` | 精確な位置権限の未許可・実行中の `fine` 以外（`coarse` を除く）への権限取消 | 権限要求またはアプリ設定へ案内 |
+| `coarse` | 概算位置のみ許可された状態（開始時および測位中 `checkState()` の双方で判別） | アプリ設定（`target: "app"`）へ案内 |
+| `off` | 測位開始時に位置情報サービスが無効 | 位置設定（`target: "location"`）へ案内 |
+| `timeout` | 開始から単調時計 3 秒以内に適合 fix 未取得（詳細 `reason` を付与） | 測位不能表示と `reason` 別補足文言・再試行ボタン提示 |
 | `cancelled` | `cancel` 呼び出しまたは背景遷移による中断 | 座標を破棄し現状態に追従（旧世代応答は無視） |
-| `unavailable` | 有効プロバイダ集合 `P`（`GPS_PROVIDER` / `NETWORK_PROVIDER`）が空、読取例外、または途中無効化 | 測位不能表示と再試行ボタン提示（再試行時に `P` を再構築） |
+| `unavailable` | 有効プロバイダ集合 `P` 空、読取・登録例外、途中無効化、またはチャネル/検証異常（詳細 `reason` を付与） | 測位不能表示と `reason` 別補足文言・再試行ボタン提示（再試行時に `P` を再構築） |
+
+  - **詳細理由コード（`reason`）定義（7 種）:**
+
+| `reason` コード | 親 `status` | 発生条件 |
+| --- | --- | --- |
+| `no_provider` | `unavailable` | 試行開始時に有効な `GPS_PROVIDER` / `NETWORK_PROVIDER` 集合 `P` が空 |
+| `provider_disabled` | `unavailable` | 測位中に `P` 内のプロバイダが無効化（`onProviderDisabled` または `checkState()` の有効性再確認） |
+| `provider_error` | `unavailable` | `getLastKnownLocation`・`requestLocationUpdates`・`isProviderEnabled` 等で読取・登録例外（**`SecurityException` を除く `RuntimeException`** 等）。`SecurityException` 捕捉時は `permission() == "coarse"` なら `"coarse"`、それ以外は `"denied"` を優先返却 |
+| `timeout_no_fix` | `timeout` | 既知位置がすべて `null` かつ単調時計 3 秒間に更新 fix が 1 件も到達しない |
+| `timeout_inaccurate` | `timeout` | 既知位置（非 `null`）または 3 秒間の更新 fix を 1 件以上受信したが、精度未付与・非有限（`NaN`/`±Infinity`）・`0` 以下・`20m` 超で棄却 |
+| `timeout_stale` | `timeout` | 既知位置（非 `null`）または 3 秒間の更新 fix を 1 件以上受信したが、鮮度範囲（`0〜5s`）外（古い・未来）で棄却 |
+| `invalid_response` | `unavailable` | チャネル通信失敗・不正戻り値・成功マップ検証異常・失敗マップ親子不一致／欠落、または `invalid_coord` のみ受信し適合 fix 未取得 |
+
+  - **同一 3 秒間に複数の不適合 fix が混在した場合の決定規則:**
+    - 試行中は既知位置（非 `null`）および `onLocationChanged` で受信した各不適合 fix を、**浮動小数点の比較演算より前に非有限値判定を置く**以下の順序で単一理由（`fix_result`）に分類し、種別フラグを記録する:
+      1. `invalid_coord`: `!lat.isFinite() || !lon.isFinite() || lat !in -90.0..90.0 || lon !in -180.0..180.0`
+      2. `no_accuracy`: `!fix.hasAccuracy()`
+      3. `invalid_accuracy`: `!fix.accuracy.isFinite()`（`NaN` / `±Infinity`）
+      4. `zero_accuracy`: `fix.accuracy <= 0f`（`0` および負値を含む）
+      5. `over_20m`: `fix.accuracy > 20f`
+      6. `future`: `ageNanos < 0L`（`ageNanos = SystemClock.elapsedRealtimeNanos() - fix.elapsedRealtimeNanos`）
+      7. `stale`: `ageNanos > 5_000_000_000L`
+    - 単調時計 3 秒到達時に適合 fix が未取得の場合、以下の **厳格優先順位** で `reason` を 1 つに確定する: (1) `timeout_inaccurate`（`no_accuracy` / `invalid_accuracy` / `zero_accuracy` / `over_20m` が 1 回以上）→ (2) `timeout_stale`（`stale` / `future` が 1 回以上）→ (3) `invalid_response`（`invalid_coord` のみ記録、`status` は `"unavailable"`）→ (4) `timeout_no_fix`（非 `null` fix が 0 件）。
+    - **`checkState()` における権限変更・例外捕捉の整合:** 現行実装の `start()` と一致させ、`checkState()` でも `permission()` の戻り値が `"coarse"` なら `"coarse"`、それ以外の非 `"fine"` なら `"denied"` を返却し、測位中の `fine`→`coarse` 変更時にアプリ設定案内へ正確に誘導する。また `providers.any { !manager.isProviderEnabled(it) }` は `{"status": "unavailable", "reason": "provider_disabled"}`、`SecurityException` は `RuntimeException` より先に捕捉して `permission() == "coarse"` なら `"coarse"` / それ以外は `"denied"`、**`SecurityException` を除く `RuntimeException`** は `{"status": "unavailable", "reason": "provider_error"}` を返す。
 
 ### cancel（測位の世代取消）
 - **対象:** `MethodChannel first1/device#cancel`
@@ -314,7 +348,7 @@ sequenceDiagram
       KT-->>UI: cancel -> null / locate -> "cancelled"
     else 3秒超過・不能
       KT->>OS: removeUpdates()
-      KT-->>UI: "timeout" / "unavailable"
+      KT-->>UI: {status: "timeout" | "unavailable", reason} (互換裸文字列も許容)
     end
 
     Note over UI,OS: ヒット／ミス別のキャッシュ確定処理
@@ -359,4 +393,6 @@ sequenceDiagram
 - [ ] 単一スレッド I/O Executor が `onDestroy` / `cleanUpFlutterEngine` で `shutdown()` のみ行い `shutdownNow()` を呼ばないこと、およびデタッチ後の `MethodChannel.Result` 送信が安全に抑止されることを確認する。
 - [ ] `AndroidManifest.xml` に `android:allowBackup="false"`・`android:fullBackupContent="@xml/backup_rules"`・`android:dataExtractionRules="@xml/data_extraction_rules"` が設定され、両 XML で有効な全 5 ドメイン（`root`, `file`, `database`, `sharedpref`, `external` に対し `path="."`）が明示除外され、キャッシュが `Context.noBackupFilesDir` 配下のみに保存されることを確認する。
 - [ ] `openUrl` が事前のアプリ列挙や追加 `<queries>` なしで `ACTION_VIEW` を直接起動し、不正 URL を `invalid` として拒否することを確認する。
-- [ ] チャネル入出力および例外ログに座標・店舗 ID・選択値・URL・キャッシュ JSON 本文が出力されないことを検査する。
+- [ ] `locate` の失敗応答が既存ステータス互換性を維持しつつ 7 種の `reason`（`no_provider` / `provider_disabled` / `provider_error` / `timeout_no_fix` / `timeout_inaccurate` / `timeout_stale` / `invalid_response`）を優先順位どおり返し、複数種別混在時・`checkState()` の `fine`→`coarse` 遷移時・裸文字列互換フォールバック時を含め単体テストで確認する。
+- [ ] `First1Debug` ログが `developmentDebug` のみで出力され、`production`・`acceptance`・`developmentProfile` で 0 行であること、および `First1Timing`（`acceptance` 専用）とタグ分離されていることを確認する。
+- [ ] チャネル入出力および例外ログに座標・生 `accuracyM`・生 `elapsedRealtimeNanos`・店舗 ID・建物 ID・店名・料理名・階・選択値・URL・帰属文・キャッシュ／台帳 JSON 本文・例外生文・実壁時計時刻・移動履歴・識別子が出力されないことを検査する（全項目は [[DB-001-catalog-schema]] の禁止項目一覧に従う）。

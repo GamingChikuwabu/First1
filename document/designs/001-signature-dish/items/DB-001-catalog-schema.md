@@ -13,7 +13,7 @@ req_ids:
   - "[[NFR-004-external-data-terms]]"
   - "[[NFR-005-location-privacy]]"
 status: draft
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 ## 概要・対象ドメイン
@@ -265,7 +265,26 @@ erDiagram
   - `assets/catalog.json`、`assets/development/catalog.json`、および `local_store_cache`（`current.json`）には承認済みの店舗・看板メニュー情報（開発用は架空ダミー情報）のみを含め、利用者の測位座標・測位/来店/保存時刻・候補一覧・手動選択履歴・個人情報（PII）・利用者識別子を一切格納しない。
   - ローカル 1 件キャッシュは `Context.noBackupFilesDir` 配下に限定し、`AndroidManifest.xml` の `android:allowBackup="false"`・`android:fullBackupContent="@xml/backup_rules"`（`res/xml/backup_rules.xml`）・`android:dataExtractionRules="@xml/data_extraction_rules"`（`res/xml/data_extraction_rules.xml`、有効な全 5 ドメイン `root`・`file`・`database`・`sharedpref`・`external` の `path="."` を明示除外）によりクラウドバックアップおよび端末間データ移行（D2D）の双方から除外する（[[ADR-001-runtime]]・[[API-001-device-channel]]）。
   - 既存の `maxSeenUtc` 永続キーが存在する場合は初回読込前に破棄し、欠損・破損・未来値のいずれも判定に使わない（[[DES-003-catalog]]）。
-  - 例外文を含め、ログへ座標・店舗 ID・選択値・URL・キャッシュ JSON 本文を出力しない。
+  - 例外文を含め、ログへ座標・生 `accuracyM`・生 `elapsedRealtimeNanos`・店舗 ID・店名・料理名・選択値・URL・キャッシュ JSON 本文・実壁時計時刻・移動履歴を出力しない。
+  - **匿名診断ログ（`First1Debug`）の許可フィールド（ホワイトリスト）:** `developmentDebug` 限定（Dart: `kDebugMode && appFlavor == 'development'`、Kotlin: `BuildConfig.DEBUG && BuildConfig.BUILD_TYPE == "debug" && BuildConfig.FLAVOR == "development"` ※ Flutter Gradle Plugin が `profile` buildType を `initWith(debugBuildType)` で作成し `isDebuggable = true` を継承するため、`BUILD_TYPE == "debug"` の併用が必須）かつ `First1Timing`（`acceptance` 専用）とは別タグで出力する匿名診断ログの許可・禁止境界を以下に固定する（[[NFR-005-location-privacy]] の要件改定は不要）。
+
+| フィールド名 | 許可値・形式 | 対象レイヤー | 備考 |
+| --- | --- | --- | --- |
+| `phase` | `Phase` 名（`loading`〜`detail`） | Dart | フェーズ遷移のみ |
+| `gen` | 正整数（`generation`） | Dart / Kotlin | 試行の関連付け用 |
+| `perm` / `service` | `fine`/`coarse`/`denied`/`blocked`・`on`/`off` | Dart / Kotlin | 権限・サービス状態 |
+| `providers` | `gps`/`network`/`gps+network`/`none` | Kotlin | 有効プロバイダ集合種別のみ |
+| `fix_src` / `fix_provider` | `fix_src`: `known`/`update`、`fix_provider`: `gps`/`network`/`other` | Kotlin | 生プロバイダ名の無検証出力禁止 |
+| `fix_result` | `accepted`/`null`/`invalid_coord`/`no_accuracy`/`invalid_accuracy`/`zero_accuracy`/`over_20m`/`future`/`stale` | Kotlin | 採用・棄却理由コード（`invalid_accuracy` = `!isFinite()`、`zero_accuracy` = `<= 0f`） |
+| `acc_bucket` | `none`（`!hasAccuracy`）/`invalid`（`!isFinite`）/`zero_or_neg`（`<= 0`）/`le_5m`（`(0,5]`）/`le_10m`（`(5,10]`）/`le_20m`（`(10,20]`）/`over_20m`（`> 20`） | Kotlin | 生値 `accuracyM` は禁止 |
+| `age_bucket` | `invalid`（算出不可・`Long` オーバーフロー等）/`future`（`< 0s`）/`le_1s`（`[0,1s]`）/`le_5s`（`(1s,5s]`）/`gt_5s`（`> 5s`） | Kotlin | 生値 `elapsedRealtimeNanos` は禁止 |
+| `reason` | [[API-001-device-channel]] の 7 理由コード＋`denied`/`coarse`/`off`/`cancelled` | Dart / Kotlin | 測位失敗理由コード |
+| `elapsed_ms` | 非負整数（試行開始からの相対経過 ms） | Dart / Kotlin | 実壁時計時刻は禁止 |
+| `cache` | `ok`/`empty`/`corrupt`/`hit`/`miss`/`saved`/`deleted`/`invalid`/`ioError`/`skipped` | Dart / Kotlin | キャッシュ操作・状態（`ok` は Kotlin 読込成功） |
+| `cache_invalid` | `schema`/`flavor`/`revision`/`built_at`/`expired`/`missing_in_catalog`/`mismatch`/`corrupt`/`none` | Dart | 無効化理由コード |
+| `candidates` / `outcome` | 非負整数・`cache_hit`/`auto_detail`/`candidates`/`empty`/`restored`/`failed` | Dart | 店舗を識別しない要約 |
+
+  - **匿名診断ログの禁止項目（`developmentDebug` でも出力禁止）:** 利用者および店舗の座標（`lat` / `lon`）、生の水平精度数値（`accuracyM`）、生の単調時計ナノ秒（`elapsedRealtimeNanos`）、店舗 ID（`id`）・建物 ID（`buildingId`）・店名（`name`）・料理名（`dish`）・階（`floor`）、手動選択値・選択履歴、URL（`postUrl` / `mapUrl`）・帰属文、キャッシュ／台帳 JSON 本文、例外メッセージ生文、実壁時計時刻（UTC / ローカル日時）・来店/保存時刻・`maxSeenUtc`・移動履歴・利用者/端末識別子。
 - **マイグレーション・初期データ:**
   - 台帳のスキーマ破壊的変更時は `schemaVersion`、ローカルキャッシュのスキーマ変更時は `cacheSchemaVersion` をインクリメントする。通常台帳更新時は `revision` を単調増加させてアプリ更新（ストア配布）で `assets/catalog.json` 全体を原子的に差し替え、旧版ローカルキャッシュは次回起動時の版照合不一致により自動削除される。
   - 3 フレーバー（`production` / `acceptance` / `development`）のローカルキャッシュは異なる `applicationId` 配下の `noBackupFilesDir` により物理隔離され、加えて JSON 内 `flavor` フィールド検証で論理隔離する。

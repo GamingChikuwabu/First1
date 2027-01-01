@@ -13,7 +13,7 @@ req_ids:
   - "[[NFR-004-external-data-terms]]"
   - "[[NFR-005-location-privacy]]"
 status: draft
-updated: 2026-12-31
+updated: 2027-01-01
 ---
 
 ## 概要・目的
@@ -47,10 +47,10 @@ updated: 2026-12-31
   - A のキャッシュを保持した端末で、許可拒否（測位 API 呼出 0 回・許可案内）・測位不能（3 秒タイムアウト／プロバイダ無効・再試行操作）・候補 0 件（範囲外・再試行操作）を個別に実施し、どの時点でも A の確定結果が 1 フレームも映らないことを確認する。
   - 圏外条件（機内モード＋Wi-Fi/Bluetooth/スキャン OFF＋位置サービス ON）で以下を個別に確認する（全経路で以前の店舗の確定結果・旧版一品が 1 フレームも映らないことを 240fps 録画で確認）:
     - ヒット時: A のキャッシュが有効で今回も A の範囲内で唯一該当し有効な一品を確認できる場合、A の店名と一品を正常表示すること。
-    - 初回: GPS 測位不能条件（屋内等で適合 fix を得られない状態）では `Phase.unavailable`（「現在地を取得できません」＋「再試行」）が表示されること。一方、圏外でも `GPS_PROVIDER` で適合 fix を取得できた場合は同梱台帳により正常特定・原子的キャッシュ保存後に表示できること。
+    - 初回: GPS 測位不能条件（屋内等で適合 fix を得られない状態）では `Phase.unavailable`（「現在地を取得できません」＋理由コードに応じた補足文言＋「再試行」、詳細は [[DES-002-screen]]）が表示されること。一方、圏外でも `GPS_PROVIDER` で適合 fix を取得できた場合は同梱台帳により正常特定・原子的キャッシュ保存後に表示できること。
     - 範囲外: `Phase.empty`（「該当する店舗がありません」＋「再試行」）が表示され、旧キャッシュが削除されること。
     - 失効: 単独店舗失効時は `Phase.empty`＋「再試行」、全件失効時は `Phase.expired`（「掲載情報の有効期限が切れました」＋「日時を再確認」）が表示され、旧キャッシュが削除されること。
-    - 測位不能: `Phase.unavailable`（「現在地を取得できません」＋「再試行」）が表示されること。
+    - 測位不能: `Phase.unavailable`（「現在地を取得できません」＋理由コードに応じた補足文言＋「再試行」、例: `timeout_no_fix` / `timeout_inaccurate` / `timeout_stale` / `no_provider` / `provider_disabled` / `provider_error` / `invalid_response` のうち実際に発生した理由と一致し、通信を示唆する誤認表現を含まないこと）が表示されること。
     - 圏外復旧後: 圏外から復旧後に別店舗で再試行すると、今回の測位に対応する正しい結果へ戻ること。
   - 初回および A→B 店舗切替時にキャッシュ保存失敗（空き容量逼迫または I/O 失敗注入の計装・障害試験）を発生させ、同一画面に「店舗情報を保存できませんでした」と「再試行」ボタンが表示され、不完全な保存内容（`.tmp` や壊れた `current.json`）も旧店舗 A も残らず、次回起動でヒット扱いにならず、保存復旧後の再試行で今回の店舗が表示されることを確認する。
 
@@ -62,14 +62,14 @@ updated: 2026-12-31
   - **削除条件の網羅確認:** 範囲外確認（候補 0 件）・複数候補表示・手動選択後・期限到来・台帳更新による店舗無効化／削除・非起動中の失効後の次起動・時計異常・保存失敗後の各時点で、`store_cache/` 配下の `current.json` および `current.json.tmp` が 0 件であること。
   - **`SharedPreferences` 検査:** `FlutterSharedPreferences` を含む全プリファレンスに店舗情報・`maxSeenUtc`・座標・利用時刻が存在しないこと（権限確認済みフラグのみ許可）。
   - **マニフェスト・バックアップ除外検査:** ビルド済みマージ後 `AndroidManifest.xml` に `android:allowBackup="false"`・`android:fullBackupContent="@xml/backup_rules"`・`android:dataExtractionRules="@xml/data_extraction_rules"` が設定され、両 XML の `<full-backup-content>`・`<cloud-backup>`・`<device-transfer>` それぞれで有効な全 5 ドメイン（`root`・`file`・`database`・`sharedpref`・`external`、`path="."`）が明示除外されていること。
-  - **ログ検査:** 通常ログ・例外ログ・`acceptance` 計測ログ（`First1Timing`）に座標・店舗 ID・店名・選択値・URL・キャッシュ本文が 0 件であること。
+  - **ログ検査:** 通常ログ・例外ログ・`acceptance` 計測ログ（`First1Timing`）に [[DB-001-catalog-schema]] の禁止項目一覧（座標・生 `accuracyM`・生 `elapsedRealtimeNanos`・店舗 ID・建物 ID・店名・料理名・階・選択値・URL・帰属文・キャッシュ／台帳 JSON 本文・例外生文・実壁時計時刻・移動履歴・識別子等）が 0 件であること。加えて `First1Debug` タグ／プレフィックスが **`production`（`productionDebug` / `productionRelease`）・`acceptance`（`acceptanceDebug` / `acceptanceRelease`）・`developmentProfile` で 0 行** であること、および `developmentDebug` の `First1Debug` 出力に [[DB-001-catalog-schema]] の禁止項目が **0 件** であることを確認する。
 
 ### 計測フレーバー・配布容量・フレーバー責務分離
 - 試験専用 release AOT フレーバー（`acceptance`、`applicationIdSuffix = ".acceptance"`、表示名 `first1 (Acceptance)`）で OS 起動トレースと匿名フェーズ経過時間（`catalog_us`・`cache_read_us`・`permission_us`・`locate_ms`・`match_us`・`cache_write_us`・`cache_delete_us`・`frame_us`）・既知位置区分（`known-fix`）・キャッシュ結果区分（`cache_outcome=hit|miss`）だけを USB 経由で収集する。本番（`production`）は計測出力を除く。外部 240fps 録画が合否の正本とする。
 - 配布署名 AAB と端末 spec で `bundletool get-size total` を実行し、ダウンロード容量と新規インストール容量を端末・版別に記録する（容量上限は設けない）。
-- フレーバー責務の分離（詳細は [[DES-003-catalog]]）: `acceptance` は本番と同一の承認済み台帳 `assets/catalog.json` のみを同梱し、開発用ダミー台帳（`assets/development/catalog.json`）は一切同梱しない。3 フレーバーのキャッシュは異なる `applicationId` と JSON 内 `flavor` 照合により相互隔離される。開発動作確認専用フレーバー（`development`、`debug` / `profile` のみ・`release` 無効化・計測ログなし・模擬位置前提）は本受入試験には使用せず、実機性能・容量受入試験の「模擬位置なし・実店舗正解表固定」の前提を維持する。
+- フレーバー責務の分離（詳細は [[DES-003-catalog]]）: `acceptance` は本番と同一の承認済み台帳 `assets/catalog.json` のみを同梱し、開発用ダミー台帳（`assets/development/catalog.json`）は一切同梱しない。3 フレーバーのキャッシュは異なる `applicationId` と JSON 内 `flavor` 照合により相互隔離される。開発動作確認専用フレーバー（`development`、`debug` / `profile` のみ・`release` 無効化・`First1Timing` なし・`First1Debug` は `developmentDebug` のみ・模擬位置前提）は本受入試験には使用せず、実機性能・容量受入試験の「模擬位置なし・実店舗正解表固定」の前提を維持する。
 
 ## 実装・検証チェックリスト
 - [ ] 試験記録に条件、試行番号、ヒット時 500ms・選択後 500ms の各区間時間・正誤・最大値、初回ミス完走・旧店舗／旧版一品一瞬非表示（240fps 確認）・保存失敗回復・圏外挙動の結果、および配布容量を添付し、失敗を含めて判定する。
-- [ ] 端末保存領域・`SharedPreferences`・マージ済み `AndroidManifest.xml`・`logcat` のプライバシー検査記録（1 件限定・禁止項目 0 件・各削除トリガー後 0 件・バックアップ／D2D 除外・ログ PII 0 件）を添付する。
+- [ ] 端末保存領域・`SharedPreferences`・マージ済み `AndroidManifest.xml`・`logcat` のプライバシー検査記録（1 件限定・禁止項目 0 件・各削除トリガー後 0 件・バックアップ／D2D 除外・ログ PII 0 件・`First1Debug` が `acceptance`/`production`/`developmentProfile` で 0 行・`developmentDebug` で禁止項目 0 件）を添付する。
 - [ ] 受入試験に使用する `acceptance` リリース成果物に `assets/development/`・`private/catalog/`・`test/fixtures/` が含まれず、本番と同一の検証済み `assets/catalog.json` が同梱されていることを確認する。
