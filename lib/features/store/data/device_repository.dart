@@ -59,49 +59,28 @@ class DeviceRepository {
         : 'invalid';
   }
 
+  static const LocateResult _invalid = (
+    fix: null,
+    status: 'unavailable',
+    reason: LocateFailureReason.invalidResponse,
+  );
+
   /// [generation] で測位し、座標と精度の検証を通った結果だけを返す。
   Future<LocateResult> locate(int generation) async {
-    const invalid = (
-      fix: null,
-      status: 'unavailable',
-      reason: LocateFailureReason.invalidResponse,
-    );
     final Object? v;
     try {
       v = await _service.call('locate', {'generation': generation});
     } on Exception {
-      return invalid;
+      return _invalid;
     }
+
     if (v is Map) {
       if (v.containsKey('status') || v.containsKey('reason')) {
-        for (final reason in LocateFailureReason.values) {
-          if (v.length == 2 &&
-              v['status'] == reason.status &&
-              v['reason'] == reason.code) {
-            return (fix: null, status: reason.status, reason: reason);
-          }
-        }
-        return invalid;
+        return _failure(v);
       }
-      final lat = v['lat'], lon = v['lon'], a = v['accuracyM'];
-      if (lat is double &&
-          lat.isFinite &&
-          lat.abs() <= 90 &&
-          lon is double &&
-          lon.isFinite &&
-          lon.abs() <= 180 &&
-          a is double &&
-          a.isFinite &&
-          a > 0 &&
-          a <= 20 &&
-          v['elapsedRealtimeNanos'] is int) {
-        return (
-          fix: (lat: lat, lon: lon, accuracy: a),
-          status: 'ok',
-          reason: null,
-        );
-      }
+      return _fix(v);
     }
+
     if (v == 'timeout') {
       return (
         fix: null,
@@ -113,6 +92,44 @@ class DeviceRepository {
         const {'denied', 'coarse', 'off', 'cancelled'}.contains(v)) {
       return (fix: null, status: v, reason: null);
     }
-    return invalid;
+    return _invalid;
+  }
+
+  LocateResult _failure(Map<Object?, Object?> response) {
+    if (response.length != 2) return _invalid;
+
+    for (final reason in LocateFailureReason.values) {
+      if (response['status'] == reason.status &&
+          response['reason'] == reason.code) {
+        return (fix: null, status: reason.status, reason: reason);
+      }
+    }
+    return _invalid;
+  }
+
+  LocateResult _fix(Map<Object?, Object?> response) {
+    final lat = response['lat'];
+    final lon = response['lon'];
+    final accuracy = response['accuracyM'];
+
+    if (lat is! double ||
+        !lat.isFinite ||
+        lat.abs() > 90 ||
+        lon is! double ||
+        !lon.isFinite ||
+        lon.abs() > 180 ||
+        accuracy is! double ||
+        !accuracy.isFinite ||
+        accuracy <= 0 ||
+        accuracy > 20 ||
+        response['elapsedRealtimeNanos'] is! int) {
+      return _invalid;
+    }
+
+    return (
+      fix: (lat: lat, lon: lon, accuracy: accuracy),
+      status: 'ok',
+      reason: null,
+    );
   }
 }

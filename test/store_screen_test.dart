@@ -64,10 +64,17 @@ class FakeDevice extends DeviceRepository {
   String? opened;
   String openResult = 'opened';
   Future<Reading>? next;
+  Future<String>? permissionResponse;
+  int enabledCalls = 0;
   @override
-  Future<String> permission({bool request = false}) async => grant;
+  Future<String> permission({bool request = false}) =>
+      permissionResponse ?? Future.value(grant);
   @override
-  Future<bool> enabled() async => service;
+  Future<bool> enabled() async {
+    enabledCalls++;
+    return service;
+  }
+
   @override
   Future<void> cancel(int generation) async {
     cancelled.add(generation);
@@ -591,6 +598,45 @@ void main() {
     expect(container.read(storeProvider).phase, Phase.off);
     expect(device.calls, 0);
   });
+  test('late permission cannot start location after backgrounding', () async {
+    final permission = Completer<String>();
+    device.permissionResponse = permission.future;
+
+    final pending = vm.refresh(request: true);
+    await flush();
+    expect(cache.calls, ['readStoreCache']);
+    vm.background();
+
+    permission.complete('fine');
+    await pending;
+    expect(device.enabledCalls, 0);
+    expect(device.calls, 0);
+    expect(current(), const StoreState(Phase.loading));
+  });
+
+  test('a stale corrupt read cannot delete a newer saved store', () async {
+    final reading = Completer<Object?>();
+    cache.read = reading.future;
+    final pending = vm.refresh();
+    await flush();
+    expect(device.calls, 1);
+
+    cache.read = null;
+    await vm.refresh();
+    expect(current().store?.id, 'demo-a');
+    expect(cache.payload, isNotNull);
+
+    reading.complete({'status': 'ok', 'payload': '{}'});
+    await pending;
+    expect(cache.calls, [
+      'readStoreCache',
+      'readStoreCache',
+      'writeStoreCache',
+    ]);
+    expect(current().store?.id, 'demo-a');
+    expect(cache.payload, isNotNull);
+  });
+
   test('discard old fix after a new generation', () async {
     final delayed = Completer<Reading>();
     device.next = delayed.future;

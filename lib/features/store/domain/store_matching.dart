@@ -30,20 +30,21 @@ double _distance(Fix fix, Store store) {
   return 2 * _earthRadius * math.asin(math.sqrt(a.clamp(0, 1)));
 }
 
+/// 表示順の候補と、手動選択を省ける場合の確定店舗。
+typedef StoreMatch = ({List<Store> candidates, Store? automatic});
+
 /// [catalog] から [now] に有効な [fix] 周辺の候補と自動選択可能な店舗を求める。
-({List<Store> candidates, Store? automatic}) matchStores(
-  Catalog catalog,
-  Fix fix,
-  DateTime now,
-) {
+StoreMatch matchStores(Catalog catalog, Fix fix, DateTime now) {
   final distances = <String, double>{};
   final buildings = <String>{};
+
   for (final store in catalog.byId.values) {
     if (!now.isBefore(store.validUntil)) continue;
     final d = _distance(fix, store);
     distances[store.id] = d;
     if (d <= store.radiusM + fix.accuracy) buildings.add(store.buildingId);
   }
+
   final candidates = [
     for (final id in buildings)
       ...catalog.buildings[id]!.where((s) => distances.containsKey(s.id)),
@@ -59,6 +60,7 @@ double _distance(Fix fix, Store store) {
     }
     return 0;
   });
+
   final s = candidates.singleOrNull;
   return (
     candidates: candidates,
