@@ -237,7 +237,7 @@ void main() {
     ),
     (
       LocateFailureReason.timeoutNoFix,
-      '3秒以内に現在地を受信できませんでした。窓際や屋外など電波の届きやすい場所で再試行してください',
+      '時間内に現在地を受信できませんでした。窓際や屋外など電波の届きやすい場所で再試行してください',
     ),
     (
       LocateFailureReason.timeoutInaccurate,

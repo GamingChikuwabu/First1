@@ -4,6 +4,10 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LocationPolicyTest {
+    @Test fun locateTimeoutIsThirtySeconds() {
+        assertEquals(java.util.concurrent.TimeUnit.SECONDS.toNanos(30), LOCATE_TIMEOUT_NANOS)
+    }
+
     @Test fun failurePairs() {
         val unavailable = listOf("no_provider", "provider_disabled", "provider_error", "invalid_response")
         val timeout = listOf("timeout_no_fix", "timeout_inaccurate", "timeout_stale")

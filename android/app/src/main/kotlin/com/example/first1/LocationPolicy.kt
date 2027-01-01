@@ -1,5 +1,7 @@
 package com.example.first1
 
+internal const val LOCATE_TIMEOUT_NANOS = 30_000_000_000L
+
 internal enum class Failure(val status: String = "unavailable") {
     NO_PROVIDER, PROVIDER_DISABLED, PROVIDER_ERROR,
     TIMEOUT_NO_FIX("timeout"), TIMEOUT_INACCURATE("timeout"), TIMEOUT_STALE("timeout"),
